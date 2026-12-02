@@ -21,7 +21,7 @@ app/static/        index.html, terms.html, privacy.html
 deploy/risky-buyer.service  systemd unit (uvicorn on :8080)
 deploy/nginx-riskybuyer.conf nginx-proxy vhost template
 requirements.txt
-tests/             pytest (`make check` in server/)
+tests/             pytest; `make check` in server/ runs it and pip-audit over constraints.txt
 ```
 
 ## Deploy (LXC container on the homelab)
