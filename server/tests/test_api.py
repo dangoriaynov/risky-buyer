@@ -100,6 +100,23 @@ def test_every_answer_carries_the_browser_policy(api, path):
     assert "frame-ancestors 'none'" in h["content-security-policy"]
 
 
+@pytest.mark.parametrize("path", ["/", "/terms", "/privacy"])
+def test_a_page_runs_only_its_own_inline_script(api, path):
+    import base64, hashlib, re
+    r = api.get(path)
+    script_src = next(d for d in r.headers["content-security-policy"].split(";") if d.strip().startswith("script-src"))
+    bodies = re.findall(r"<script>(.*?)</script>", r.text, re.S)
+    assert bodies and "'unsafe-inline'" not in script_src
+    for body in bodies:
+        assert "'sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode() + "'" in script_src
+
+
+@pytest.mark.parametrize("path", ["/static/app.js", "/missing.css"])
+def test_a_missing_file_is_never_cached(api, path):
+    r = api.get(path)
+    assert r.status_code == 404 and r.headers["cache-control"] == "no-store"
+
+
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
 def test_no_api_docs(api, path):
     assert api.get(path).status_code == 404

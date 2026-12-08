@@ -8,6 +8,7 @@ client cannot forge ownership; updates/deletes only affect the owner's entries.
 Static site (landing, Terms, Privacy, tab icons) is served from app/static.
 """
 
+import base64
 import os
 import re
 import sqlite3
@@ -38,11 +39,25 @@ MAX_BODY_BYTES = 1024 * 1024
 APPEALS_PER_IP = (5, 3600)
 APPEALS_TOTAL = (200, 86400)
 
+
+def _inline_script_hashes() -> str:
+    """The pages carry their texts in one inline script each: only those exact scripts may run."""
+    found = []
+    for name in sorted(os.listdir(STATIC_DIR)):
+        if name.endswith(".html"):
+            with open(os.path.join(STATIC_DIR, name), encoding="utf-8") as f:
+                for body in re.findall(r"<script>(.*?)</script>", f.read(), re.S):
+                    digest = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
+                    found.append(f"'sha256-{digest}'")
+    return " ".join(found)
+
+
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
-    "Content-Security-Policy": "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+    "Content-Security-Policy": (f"script-src 'self' {_inline_script_hashes()}; frame-ancestors 'none'; "
+                                "base-uri 'self'; form-action 'self'; object-src 'none'"),
     "Strict-Transport-Security": "max-age=31536000",
 }
 
@@ -64,7 +79,8 @@ async def limits_and_headers(request: Request, call_next):
         response = await call_next(request)
     for name, value in SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
-    if request.url.path.startswith("/v1/"):
+    # Cloudflare would otherwise keep a 404 for a not-yet-deployed file for hours.
+    if request.url.path.startswith("/v1/") or response.status_code >= 400:
         response.headers.setdefault("Cache-Control", "no-store")
     return response
 
