@@ -33,22 +33,6 @@ interface Riskybuyer_Storage_Provider {
 	public function all( array $filters = array() );
 
 	/**
-	 * Active entries whose phone_norm is in the given list.
-	 *
-	 * @param array $phones Normalized phones.
-	 * @return array<int,array>
-	 */
-	public function find_by_phones( array $phones );
-
-	/**
-	 * Active entries whose name_norm is in the given list.
-	 *
-	 * @param array $names Normalized names.
-	 * @return array<int,array>
-	 */
-	public function find_by_names( array $names );
-
-	/**
 	 * Fetch one entry by uuid (or null).
 	 *
 	 * @param string $uuid Entry uuid.

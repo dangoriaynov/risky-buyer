@@ -496,3 +496,17 @@ msgstr ""
 
 msgid "Server unreachable — the key was not checked."
 msgstr ""
+
+#: includes/class-riskybuyer-blacklist.php
+msgid "This entry is no longer in the list. Reload the page."
+msgstr ""
+
+#: includes/admin/class-riskybuyer-order-metabox.php
+msgid "Do not mark on this site"
+msgstr ""
+
+#. translators: 1: entries already sent, 2: all entries, 3: error message
+#: includes/class-riskybuyer-remote-sync.php
+#, php-format
+msgid "sent %1$d of %2$d, then: %3$s"
+msgstr ""

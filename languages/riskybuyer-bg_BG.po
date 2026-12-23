@@ -343,3 +343,17 @@ msgstr "Невалиден ключ"
 
 msgid "Server unreachable — the key was not checked."
 msgstr "Сървърът е недостъпен — ключът не е проверен."
+
+#: includes/class-riskybuyer-blacklist.php
+msgid "This entry is no longer in the list. Reload the page."
+msgstr "Този запис вече не е в списъка. Презаредете страницата."
+
+#: includes/admin/class-riskybuyer-order-metabox.php
+msgid "Do not mark on this site"
+msgstr "Не маркирай в този сайт"
+
+#. translators: 1: entries already sent, 2: all entries, 3: error message
+#: includes/class-riskybuyer-remote-sync.php
+#, php-format
+msgid "sent %1$d of %2$d, then: %3$s"
+msgstr "изпратени %1$d от %2$d, после: %3$s"

@@ -36,7 +36,17 @@ class Riskybuyer_Settings {
 	}
 
 	public static function server_url() {
-		return untrailingslashit( trim( (string) self::get()['server_url'] ) );
+		return self::https( self::get()['server_url'] );
+	}
+
+	/**
+	 * Server address without the trailing slash, always over https: the key travels with every request.
+	 *
+	 * @param string $url Address as typed or saved.
+	 * @return string
+	 */
+	public static function https( $url ) {
+		return untrailingslashit( preg_replace( '#^http://#i', 'https://', trim( (string) $url ) ) );
 	}
 
 	public static function api_key() {

@@ -180,53 +180,13 @@ class Riskybuyer_Local_Table_Provider implements Riskybuyer_Storage_Provider {
 		if ( $where ) {
 			$sql .= ' WHERE ' . implode( ' AND ', $where );
 		}
-		$sql .= ' ORDER BY created_at DESC LIMIT 5000';
+		$sql .= ' ORDER BY created_at DESC, id DESC LIMIT 5000';
 
 		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
 		$prepared = $args ? $wpdb->prepare( $sql, $args ) : $sql;
 		$rows     = $wpdb->get_results( $prepared, ARRAY_A );
 		// phpcs:enable
 		return $rows ? $rows : array();
-	}
-
-	/**
-	 * Helper: active rows where $column is in $values.
-	 *
-	 * @param string $column Column name (whitelisted).
-	 * @param array  $values Values.
-	 * @return array
-	 */
-	protected function find_in( $column, array $values ) {
-		global $wpdb;
-		$values = array_values( array_unique( array_filter( $values, 'strlen' ) ) );
-		if ( empty( $values ) ) {
-			return array();
-		}
-		$table        = self::table();
-		$placeholders = implode( ',', array_fill( 0, count( $values ), '%s' ) );
-		// $column is internal/whitelisted, never user input.
-		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
-		$sql  = $wpdb->prepare(
-			"SELECT * FROM {$table} WHERE status = 'active' AND {$column} IN ({$placeholders})",
-			$values
-		);
-		$rows = $wpdb->get_results( $sql, ARRAY_A );
-		// phpcs:enable
-		return $rows ? $rows : array();
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	public function find_by_phones( array $phones ) {
-		return $this->find_in( 'phone_norm', $phones );
-	}
-
-	/**
-	 * {@inheritDoc}
-	 */
-	public function find_by_names( array $names ) {
-		return $this->find_in( 'name_norm', $names );
 	}
 
 	/**

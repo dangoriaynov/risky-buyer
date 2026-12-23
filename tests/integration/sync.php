@@ -267,6 +267,14 @@ it( 'long notes do not make a request too big', function () {
 	same( str_repeat( 'Ж', 1000 ), $taken[0]['note'], 'note' );
 } );
 
+it( 'the key never goes over plain http', function () {
+	Riskybuyer_Settings::update( array( 'sync_enabled' => 1, 'server_url' => 'http://list.test/v1', 'api_key' => 'k' ) );
+	serve( 200, array( 'entries' => array(), 'cursor' => 0, 'scope' => 'read' ) );
+	pull();
+	ajax( 'validate_key', array( 'server_url' => 'http://list.test/v1', 'api_key' => 'k' ) );
+	same( array( 'https', 'https' ), array_map( function ( $r ) { return wp_parse_url( $r['url'], PHP_URL_SCHEME ); }, Shop_Tests::$sent ), 'requests' );
+} );
+
 foreach ( array( 200 => array( true, null ), 401 => array( false, 'invalid' ), 403 => array( false, 'invalid' ), 500 => array( false, 'unreachable' ) ) as $code => $expected ) {
 	it( "checking a key: the server says $code", function () use ( $code, $expected ) {
 		serve( $code, array( 'scope' => 'write', 'site_domain' => 'shop.test' ) );

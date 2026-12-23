@@ -223,6 +223,14 @@ class Riskybuyer_Blacklist {
 		if ( empty( $allowed ) ) {
 			return false;
 		}
+		$entry = $this->provider->get( $uuid );
+		if ( ! $entry ) {
+			return new WP_Error( 'riskybuyer_not_found', __( 'This entry is no longer in the list. Reload the page.', 'riskybuyer' ) );
+		}
+		$after = array_merge( $entry, $allowed );
+		if ( '' === $after['phone_norm'] && '' === $after['name_norm'] ) {
+			return new WP_Error( 'riskybuyer_empty', __( 'A valid phone or name is required.', 'riskybuyer' ) );
+		}
 
 		$allowed['updated_by'] = get_current_user_id();
 		$allowed['updated_at'] = current_time( 'mysql' );
@@ -343,10 +351,11 @@ class Riskybuyer_Blacklist {
 		$phones = array();
 		$names  = array();
 		foreach ( $this->active_for_match() as $e ) {
-			if ( ! empty( $e['phone_norm'] ) ) {
+			// Newest first: what was said last about a person is what counts.
+			if ( ! empty( $e['phone_norm'] ) && ! isset( $phones[ $e['phone_norm'] ] ) ) {
 				$phones[ $e['phone_norm'] ] = $e;
 			}
-			if ( ! empty( $e['name_norm'] ) ) {
+			if ( ! empty( $e['name_norm'] ) && ! isset( $names[ $e['name_norm'] ] ) ) {
 				$names[ $e['name_norm'] ] = $e;
 			}
 		}
@@ -391,100 +400,6 @@ class Riskybuyer_Blacklist {
 			$name = self::normalize_name( trim( $order->get_shipping_first_name() . ' ' . $order->get_shipping_last_name() ) );
 		}
 		return $this->match( $phone, $name );
-	}
-
-	/**
-	 * Whether an active entry already exists for this phone or name.
-	 *
-	 * @param string $phone_norm Normalized phone.
-	 * @param string $name_norm  Normalized name.
-	 * @return bool
-	 */
-	public function exists( $phone_norm, $name_norm ) {
-		$idx = $this->index();
-		if ( '' !== $phone_norm && isset( $idx['phones'][ $phone_norm ] ) ) {
-			return true;
-		}
-		if ( '' !== $name_norm && isset( $idx['names'][ $name_norm ] ) ) {
-			return true;
-		}
-		return false;
-	}
-
-	/**
-	 * Partial ("possible") matches for manual verification — substring on the
-	 * last digits of the phone and on name tokens. Filtered in PHP over the
-	 * (small, curated) active list.
-	 *
-	 * @param string $phone        Raw phone typed.
-	 * @param string $name         Raw name typed.
-	 * @param string $exclude_uuid Exact-match uuid to exclude.
-	 * @return array<int,array>
-	 */
-	public function possible_matches( $phone, $name, $exclude_uuid = '', $op = 'AND' ) {
-		// Phone needle: the typed digits (>= 3) matched as a substring of the stored phone.
-		$digits = preg_replace( '/\D+/', '', (string) $phone );
-		$pneedle = strlen( $digits ) >= 3 ? $digits : '';
-
-		// Name needle: normalized typed text (without the >= 3 min-length gate), plus tokens.
-		$nname = mb_strtolower( (string) $name, 'UTF-8' );
-		$nname = preg_replace( '/[^\p{L}\p{N}]+/u', ' ', $nname );
-		$nname = trim( preg_replace( '/\s+/u', ' ', $nname ) );
-
-		$words = array();
-		if ( '' !== $nname ) {
-			foreach ( explode( ' ', $nname ) as $w ) {
-				if ( mb_strlen( $w ) >= 2 ) {
-					$words[] = $w;
-				}
-			}
-		}
-
-		if ( '' === $pneedle && '' === $nname ) {
-			return array();
-		}
-		$op = ( 'OR' === strtoupper( (string) $op ) ) ? 'OR' : 'AND';
-
-		// active_for_match() is newest-first, so results stay newest-first.
-		$out = array();
-		foreach ( $this->active_for_match() as $e ) {
-			if ( $exclude_uuid && isset( $e['uuid'] ) && $e['uuid'] === $exclude_uuid ) {
-				continue;
-			}
-
-			$phone_hit = ( '' !== $pneedle && ! empty( $e['phone_norm'] ) && false !== strpos( $e['phone_norm'], $pneedle ) );
-			$name_hit  = false;
-			if ( '' !== $nname && ! empty( $e['name_norm'] ) ) {
-				if ( false !== strpos( $e['name_norm'], $nname ) ) {
-					$name_hit = true;
-				} else {
-					foreach ( $words as $w ) {
-						if ( false !== strpos( $e['name_norm'], $w ) ) {
-							$name_hit = true;
-							break;
-						}
-					}
-				}
-			}
-
-			if ( 'AND' === $op ) {
-				// All provided criteria must match.
-				$ok = true;
-				if ( '' !== $pneedle && ! $phone_hit ) {
-					$ok = false;
-				}
-				if ( '' !== $nname && ! $name_hit ) {
-					$ok = false;
-				}
-			} else {
-				$ok = ( $phone_hit || $name_hit );
-			}
-
-			if ( $ok ) {
-				$out[] = $e;
-			}
-		}
-		return $out;
 	}
 
 	/**

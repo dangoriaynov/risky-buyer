@@ -56,19 +56,25 @@ it( 'a corrected entry matches by its new phone only', function () {
 	same( array( $new => 'abusive' ), marked(), 'marked orders' );
 } );
 
-it( 'a lookup finds people by a part of the phone or the name', function () {
-	flag( '0888123456', 'Иван Петров' );
-	flag( '0888777777', 'Мария Колева' );
-	$find = function ( $phone, $name, $op = 'AND' ) {
-		$names = wp_list_pluck( Riskybuyer_Blacklist::instance()->possible_matches( $phone, $name, '', $op ), 'name_raw' );
-		sort( $names );
-		return $names;
-	};
-	same( array( 'Иван Петров' ), $find( '123', '' ), 'part of the phone' );
-	same( array(), $find( '12', '' ), 'too few digits' );
-	same( array( 'Мария Колева' ), $find( '', 'колев' ), 'part of the name' );
-	same( array(), $find( '123', 'Мария' ), 'both must match' );
-	same( array( 'Иван Петров', 'Мария Колева' ), $find( '123', 'Мария', 'OR' ), 'either may match' );
+it( 'the newest of several entries about one person counts', function () {
+	global $wpdb;
+	$old = flag( '0888123456', 'Иван Петров', 'other' );
+	$wpdb->update( Riskybuyer_Local_Table_Provider::table(), array( 'created_at' => '2020-01-01 00:00:00' ), array( 'uuid' => $old['uuid'] ) );
+	flag( '0888123456', 'Иван Петров', 'abusive' );
+	$by_phone = order( '0888123456', 'X' )->get_id();
+	$by_name  = order( '0877000000', 'Иван Петров' )->get_id();
+	$marked   = marked();
+	ksort( $marked );
+	same( array( $by_phone => 'abusive', $by_name => 'abusive' ), $marked, 'marked orders' );
+} );
+
+it( 'an entry cannot be left with neither a phone nor a name', function () {
+	$bl    = Riskybuyer_Blacklist::instance();
+	$entry = flag( '0888123456', 'Иван Петров' );
+	same( true, is_wp_error( $bl->update_entry( $entry['uuid'], array( 'phone' => '', 'name' => '' ) ) ), 'both emptied' );
+	same( 'Иван Петров', $bl->get( $entry['uuid'] )['name_raw'], 'name' );
+	same( true, $bl->update_entry( $entry['uuid'], array( 'phone' => '' ) ), 'phone emptied' );
+	same( true, is_wp_error( $bl->update_entry( 'nobody', array( 'name' => 'Мария Колева' ) ) ), 'an entry that is not there' );
 } );
 
 it( 'a pasted list adds new people and skips the known and the unreadable', function () {

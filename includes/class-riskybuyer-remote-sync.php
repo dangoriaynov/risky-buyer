@@ -97,7 +97,7 @@ class Riskybuyer_Remote_Sync {
 	 * @return array {valid:bool, scope?:string, domain?:string, error?:string}
 	 */
 	public function validate_key( $server_url = null, $key = null ) {
-		$server_url = ( null !== $server_url ) ? untrailingslashit( trim( (string) $server_url ) ) : Riskybuyer_Settings::server_url();
+		$server_url = ( null !== $server_url ) ? Riskybuyer_Settings::https( $server_url ) : Riskybuyer_Settings::server_url();
 		$key        = ( null !== $key ) ? trim( (string) $key ) : Riskybuyer_Settings::api_key();
 		if ( '' === $server_url || '' === $key ) {
 			return array(
