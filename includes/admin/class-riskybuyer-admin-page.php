@@ -513,7 +513,7 @@ class Riskybuyer_Admin_Page {
 		echo '<span class="rb-key-wrap"><input type="text" id="rb-api-key" class="regular-text' . ( $has_key ? ' rb-locked' : '' ) . '" value="' . esc_attr( $s['api_key'] ) . '"' . ( $has_key ? ' readonly' : '' ) . '>';
 		echo '<button type="button" id="rb-key-clear" class="rb-key-clear" title="' . esc_attr( $clear_lbl ) . '" aria-label="' . esc_attr( $clear_lbl ) . '"' . ( $has_key ? '' : ' style="display:none"' ) . '>✕</button></span> ';
 		echo '<span id="rb-key-status" class="description"></span>';
-		echo '<p class="description">' . esc_html__( 'Only needed to write your entries to the server. Reading the shared list is open.', 'riskybuyer' ) . '</p></td></tr>';
+		echo '<p class="description">' . esc_html__( 'Required to read the shared list. Sending your entries to the server needs a key with write access.', 'riskybuyer' ) . '</p></td></tr>';
 		echo '</tbody></table>';
 
 		if ( ! empty( $state['last_error'] ) ) {

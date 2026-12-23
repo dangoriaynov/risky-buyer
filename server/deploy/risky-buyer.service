@@ -7,8 +7,6 @@ User=risky-buyer
 Group=risky-buyer
 WorkingDirectory=/opt/risky-buyer/server
 Environment=RB_DB=/var/lib/riskybuyer/riskybuyer.db
-# Set to "1" to make GET /v1/entries require an API key (the list holds names and phone numbers).
-Environment=RB_READ_NEEDS_KEY=
 # The reverse proxy's address. Never "*": the port is reachable directly, and anyone could then name their own address.
 Environment=RB_PROXY=127.0.0.1
 # The host's own values (RB_PROXY above all) live here and win over the defaults.

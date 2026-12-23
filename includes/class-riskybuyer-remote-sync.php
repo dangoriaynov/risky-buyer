@@ -170,6 +170,10 @@ class Riskybuyer_Remote_Sync {
 			return false;
 		}
 		$code = (int) wp_remote_retrieve_response_code( $res );
+		if ( 401 === $code || 403 === $code ) {
+			$this->record_error( __( 'The server requires a valid API key to read the shared list.', 'riskybuyer' ) );
+			return false;
+		}
 		if ( 200 !== $code ) {
 			$this->record_error( 'HTTP ' . $code );
 			return false;

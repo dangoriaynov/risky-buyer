@@ -92,6 +92,6 @@ legacy orders screen.
 ## Central sync
 
 `Riskybuyer_Remote_Sync` talks to the central service (riskybuyer.com) so
-multiple sites can share one list: open read for everyone, authenticated write
-(`Authorization: Bearer <key>`, scoped per domain). See `docs/CENTRAL-SYNC-PLAN.md`
+multiple sites can share one list: reading needs an API key, writing a key with
+write scope (`Authorization: Bearer <key>`, scoped per domain). See `docs/CENTRAL-SYNC-PLAN.md`
 and `server/README.md`.

@@ -4,8 +4,10 @@ Central shared-blacklist API + site for the Problem Client WooCommerce plugin.
 Lightweight **FastAPI** app with **SQLite**, served behind the homelab
 `nginx-proxy` for `riskybuyer.com`.
 
-- Read: `GET /v1/entries?since=<ts>`. Open by default; with `RB_READ_NEEDS_KEY=1` in the unit it needs a
-  valid key of any scope (the list holds names and phone numbers; the plugin sends its key on reads).
+- Read: `GET /v1/entries?since=<ts>`, with a valid key of any scope: the list holds names and phone
+  numbers, so there is no open mode. Without a key it answers 401, with an unknown one 403.
+- Removal erases: a removed entry keeps only its id, source site, status and time, so that stores stop
+  matching it. Entries removed earlier, or by hand in the database, are erased when the service starts.
 - Limits: 500 entries and 1 MB per push; the appeal form is rate-limited per visitor and overall.
 - Authenticated write: `POST /v1/entries`, `DELETE /v1/entries/{uuid}` —
   requires `Authorization: Bearer <key>` whose scope is `write`. The server
@@ -41,7 +43,7 @@ lxc exec risky-buyer -- useradd --system --create-home --home-dir /opt/risky-buy
 ```bash
 cd /opt/risky-buyer/server
 /opt/risky-buyer/venv/bin/python -m app.manage create-key dobavki.club write
-/opt/risky-buyer/venv/bin/python -m app.manage create-key example.com read   # (read is open anyway)
+/opt/risky-buyer/venv/bin/python -m app.manage create-key example.com read   # a store that only reads
 ```
 
 ## DNS
