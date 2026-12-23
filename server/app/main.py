@@ -24,7 +24,7 @@ from collections import deque
 from contextlib import contextmanager
 from typing import List, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -34,6 +34,10 @@ STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 # Largest honest request: one push of MAX_ENTRIES entries with every field full.
 MAX_ENTRIES = 500
 MAX_BODY_BYTES = 1024 * 1024
+
+# One answer with the list; the rest follows by cursor.
+PAGE = 1000
+PAGE_WITHOUT_CURSOR = 10000  # stores with an older plugin ask by time
 
 # The appeal form is open to anyone: a few per visitor, and a ceiling for everyone together.
 APPEALS_PER_IP = (5, 3600)
@@ -131,7 +135,9 @@ def session():
 
 # What a removed entry holds instead of the person's data.
 ERASED = {"phone_norm": "", "phone_raw": "", "name_norm": "", "name_raw": "", "reason": "other", "note": ""}
-_ERASE_SQL = ("UPDATE entries SET status = 'removed', updated_at = :now, "
+# The number of a change. Taken inside the write itself, so numbers follow the order of commits; times do not.
+_NEXT_REV = "(SELECT COALESCE(MAX(rev), 0) + 1 FROM entries)"
+_ERASE_SQL = (f"UPDATE entries SET status = 'removed', updated_at = :now, rev = {_NEXT_REV}, "
               + ", ".join(f"{column} = :{column}" for column in ERASED))
 
 
@@ -147,8 +153,8 @@ def erase_removed(conn: sqlite3.Connection) -> int:
     Their updated_at moves too, so stores that already copied the data receive the empty version.
     """
     holds_data = " OR ".join(f"{column} <> :{column}" for column in ERASED)
-    return conn.execute(_ERASE_SQL + f" WHERE status = 'removed' AND ({holds_data})",
-                        {**ERASED, "now": now_iso()}).rowcount
+    found = conn.execute(f"SELECT uuid, source_site FROM entries WHERE status = 'removed' AND ({holds_data})", ERASED)
+    return sum(erase_entry(conn, row["uuid"], row["source_site"]) for row in found.fetchall())
 
 
 def add_columns(conn: sqlite3.Connection, table: str, columns: dict) -> list:
@@ -196,6 +202,10 @@ def init_db() -> None:
         """
     )
     add_columns(conn, "api_keys", {"expires_at": "TEXT", "last_used_at": "TEXT"})
+    if add_columns(conn, "entries", {"rev": "INTEGER NOT NULL DEFAULT 0"}):
+        conn.execute("UPDATE entries SET rev = n FROM (SELECT uuid AS id, ROW_NUMBER() OVER (ORDER BY updated_at, rowid) AS n "
+                     "FROM entries) WHERE uuid = id")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_entries_rev ON entries(rev)")
     erase_removed(conn)
     conn.commit()
     conn.close()
@@ -299,28 +309,42 @@ def whoami(authorization: Optional[str] = Header(default=None)):
     return {"site_domain": row["site_domain"], "scope": row["scope"]}
 
 
+_COLUMNS = "uuid, phone_norm, phone_raw, name_norm, name_raw, reason, note, source_site, status, updated_at"
+
+
 @app.get("/v1/entries")
-def list_entries(since: Optional[str] = None, authorization: Optional[str] = Header(default=None)):
+def list_entries(cursor: Optional[int] = Query(default=None, ge=0, lt=2**63), since: Optional[str] = None,
+                 authorization: Optional[str] = Header(default=None)):
+    """The list, or what changed in it.
+
+    cursor=0 starts; each answer names the cursor to go on from, and has_more while something is left.
+    since=<time> is the older way, kept for stores that have not updated: `now` is what they send next.
+    """
     require_key(authorization)
     if since is not None and len(since) > 32:
         raise HTTPException(status_code=400, detail="Bad since")
-    conn = db()
-    if since:
-        rows = conn.execute(
-            "SELECT uuid, phone_norm, phone_raw, name_norm, name_raw, reason, note, "
-            "source_site, status, updated_at FROM entries WHERE updated_at > ? "
-            "ORDER BY updated_at ASC LIMIT 10000",
-            (since,),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT uuid, phone_norm, phone_raw, name_norm, name_raw, reason, note, "
-            "source_site, status, updated_at FROM entries WHERE status = 'active' "
-            "ORDER BY updated_at DESC LIMIT 10000"
-        ).fetchall()
-    conn.close()
-    entries = [dict(r) if r["status"] == "active" else {**dict(r), **ERASED} for r in rows]
-    return {"entries": entries, "now": now_iso()}
+    started = now_iso()
+    with session() as conn:
+        if cursor is not None:
+            if cursor > conn.execute("SELECT COALESCE(MAX(rev), 0) FROM entries").fetchone()[0]:
+                cursor = 0  # the database went back to a backup: the store has to read it anew
+            rows = conn.execute(f"SELECT rev, {_COLUMNS} FROM entries WHERE rev > ? ORDER BY rev LIMIT ?",
+                                (cursor, PAGE + 1)).fetchall()
+        else:
+            # >=: entries written later within the same second must not be missed; repeating one is harmless.
+            rows = conn.execute(f"SELECT rev, {_COLUMNS} FROM entries WHERE "
+                                + ("updated_at >= ?" if since else "status = 'active' AND ? IS NULL")
+                                + " ORDER BY updated_at, rev LIMIT ?", (since or None, PAGE_WITHOUT_CURSOR + 1)).fetchall()
+    size = PAGE if cursor is not None else PAGE_WITHOUT_CURSOR
+    has_more, rows = len(rows) > size, rows[:size]
+    entries = []
+    for row in rows:
+        entry = dict(row)
+        rev = entry.pop("rev")
+        entries.append(entry if entry["status"] == "active" else {**entry, **ERASED})
+    if cursor is not None:
+        return {"entries": entries, "cursor": rev if rows else cursor, "has_more": has_more, "now": started}
+    return {"entries": entries, "has_more": has_more, "now": rows[-1]["updated_at"] if has_more else started}
 
 
 @app.post("/v1/entries")
@@ -352,16 +376,16 @@ def upsert_entries(payload: EntriesIn, authorization: Optional[str] = Header(def
                 continue
             # Insert new; on uuid conflict, update ONLY if this key owns the row.
             upserted += conn.execute(
-                """
+                f"""
                 INSERT INTO entries (uuid, phone_norm, phone_raw, name_norm, name_raw,
-                                     reason, note, source_site, status, updated_at)
+                                     reason, note, source_site, status, updated_at, rev)
                 VALUES (:uuid, :phone_norm, :phone_raw, :name_norm, :name_raw,
-                        :reason, :note, :source_site, :status, :updated_at)
+                        :reason, :note, :source_site, :status, :updated_at, {_NEXT_REV})
                 ON CONFLICT(uuid) DO UPDATE SET
                     phone_norm = excluded.phone_norm, phone_raw = excluded.phone_raw,
                     name_norm = excluded.name_norm, name_raw = excluded.name_raw,
                     reason = excluded.reason, note = excluded.note,
-                    status = excluded.status, updated_at = excluded.updated_at
+                    status = excluded.status, updated_at = excluded.updated_at, rev = {_NEXT_REV}
                 WHERE entries.source_site = :source_site
                 """,
                 row,

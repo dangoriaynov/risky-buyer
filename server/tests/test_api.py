@@ -83,10 +83,20 @@ def test_a_key_can_have_a_last_day(api, monkeypatch):
 def test_a_database_of_an_earlier_version_is_brought_up_to_date(api):
     conn = api.main.db()
     conn.executescript("""DROP TABLE api_keys;
-        CREATE TABLE api_keys (key_hash TEXT PRIMARY KEY, site_domain TEXT, scope TEXT DEFAULT 'read', created_at TEXT);""")
+        CREATE TABLE api_keys (key_hash TEXT PRIMARY KEY, site_domain TEXT, scope TEXT DEFAULT 'read', created_at TEXT);
+        DROP TABLE entries;
+        CREATE TABLE entries (uuid TEXT PRIMARY KEY, phone_norm TEXT DEFAULT '', phone_raw TEXT DEFAULT '',
+            name_norm TEXT DEFAULT '', name_raw TEXT DEFAULT '', reason TEXT DEFAULT 'other', note TEXT DEFAULT '',
+            source_site TEXT DEFAULT '', status TEXT DEFAULT 'active', updated_at TEXT);
+        INSERT INTO entries (uuid, name_raw, status, updated_at) VALUES
+            ('entry-new', 'N', 'active', '2030-02-02 00:00:00'), ('entry-old', 'O', 'active', '2030-01-01 00:00:00'),
+            ('entry-gone', 'G', 'removed', '2029-01-01 00:00:00');""")
     conn.close()
     api.main.init_db()
-    assert api.get("/v1/whoami", headers=api.key()).status_code == 200
+    api.main.init_db()
+    owner = api.key()
+    assert api.get("/v1/whoami", headers=owner).status_code == 200
+    assert follow(api, owner)[0] == [["old", "new", "gone"]]
 
 
 def stored(api):
@@ -142,6 +152,75 @@ def test_entries_removed_before_erasing_existed_are_cleaned_at_start(api):
     before = stored(api)
     api.main.init_db()
     assert stored(api) == before
+
+
+def push(api, headers, *names, **fields):
+    entries = [dict(ENTRY, uuid=f"entry-{name}", name=name, **fields) for name in names]
+    assert api.post("/v1/entries", json={"entries": entries}, headers=headers).status_code == 200
+
+
+def follow(api, headers, cursor=0):
+    """What a store does: asks until nothing is left. Returns the ids it got, page by page, and its new cursor."""
+    pages = []
+    while True:
+        answer = api.get(f"/v1/entries?cursor={cursor}", headers=headers).json()
+        pages.append([e["uuid"].removeprefix("entry-") for e in answer["entries"]])
+        cursor = answer["cursor"]
+        if not answer["has_more"]:
+            return pages, cursor
+
+
+def test_a_store_gets_a_long_list_page_by_page(api, monkeypatch):
+    monkeypatch.setattr(api.main, "PAGE", 2)
+    owner = api.key()
+    push(api, owner, "one", "two", "three", "four", "five")
+    pages, cursor = follow(api, owner)
+    assert pages == [["one", "two"], ["three", "four"], ["five"]]
+    assert follow(api, owner, cursor) == ([[]], cursor)
+
+
+def test_no_change_is_missed_however_close_in_time(api, monkeypatch):
+    monkeypatch.setattr(api.main, "now_iso", lambda: "2030-01-01 00:00:00")  # one second holds it all
+    owner = api.key()
+    push(api, owner, "zoe", "bob")
+    pages, cursor = follow(api, owner)
+    assert pages == [["zoe", "bob"]]
+    push(api, owner, "ann")
+    push(api, owner, "zoe", note="changed")
+    api.delete("/v1/entries/entry-bob", headers=owner)
+    pages, cursor = follow(api, owner, cursor)
+    assert pages == [["ann", "zoe", "bob"]]
+    assert follow(api, owner, cursor)[0] == [[]]
+
+
+def test_a_store_that_asks_by_time_misses_nothing_either(api, monkeypatch):
+    clock = ["2030-01-01 00:00:00"]
+    monkeypatch.setattr(api.main, "now_iso", lambda: clock[0])
+    monkeypatch.setattr(api.main, "PAGE_WITHOUT_CURSOR", 2)
+    owner = api.key()
+    for name in ("one", "two", "three"):
+        clock[0] = f"2030-01-01 00:00:0{len(name)}"
+        push(api, owner, name)
+    first = api.get("/v1/entries", headers=owner).json()
+    assert (len(first["entries"]), first["has_more"], first["now"]) == (2, True, "2030-01-01 00:00:03")
+    clock[0] = "2030-01-01 00:00:09"
+    monkeypatch.setattr(api.main, "PAGE_WITHOUT_CURSOR", 10)
+    second = api.get("/v1/entries?since=" + first["now"], headers=owner).json()
+    assert "entry-three" in [e["uuid"] for e in second["entries"]] and second["now"] == clock[0]
+    push(api, owner, "late")  # in the second the store has just asked in
+    third = api.get("/v1/entries?since=" + second["now"], headers=owner).json()
+    assert [e["uuid"] for e in third["entries"]] == ["entry-late"]
+
+
+def test_a_cursor_from_before_a_restored_backup_starts_over(api):
+    owner = api.key()
+    push(api, owner, "one")
+    assert follow(api, owner, 50) == ([["one"]], 1)
+
+
+def test_an_odd_cursor_is_refused(api):
+    for cursor in ("-1", "x", str(2**70)):
+        assert api.get("/v1/entries?cursor=" + cursor, headers=api.key()).status_code == 422
 
 
 @pytest.mark.parametrize("uuid", [

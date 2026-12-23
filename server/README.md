@@ -4,8 +4,9 @@ Central shared-blacklist API + site for the Problem Client WooCommerce plugin.
 Lightweight **FastAPI** app with **SQLite**, served behind the homelab
 `nginx-proxy` for `riskybuyer.com`.
 
-- Read: `GET /v1/entries?since=<ts>`, with a valid key of any scope: the list holds names and phone
-  numbers, so there is no open mode. Without a key it answers 401, with an unknown one 403.
+- Read: `GET /v1/entries?cursor=<n>`: 0 to start, then the `cursor` of the last answer, while `has_more`.
+  Needs a valid key of any scope: the list holds names and phone numbers, so there is no open mode. Without a key it answers 401, with an unknown one 403.
+  `?since=<ts>` is the older way, kept for plugins up to 1.0.3.
 - Removal erases: a removed entry keeps only its id, source site, status and time, so that stores stop
   matching it. Entries removed earlier, or by hand in the database, are erased when the service starts.
 - Limits: 500 entries and 1 MB per push; the appeal form is rate-limited per visitor and overall.
