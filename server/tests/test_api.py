@@ -22,13 +22,13 @@ def api(tmp_path, monkeypatch):
     manage = importlib.import_module("app.manage")
     client = TestClient(main.app)
 
-    def key(scope="write", domain="shop.example"):
+    def key(scope="write", domain="shop.example", **options):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            manage.create_key(domain, scope)
+            manage.create_key(domain, scope, **options)
         return {"Authorization": "Bearer " + out.getvalue().splitlines()[1].strip()}
 
-    client.key, client.main = key, main
+    client.key, client.main, client.manage = key, main, manage
     return client
 
 
@@ -40,7 +40,7 @@ def test_only_a_write_key_adds_entries_and_only_the_owner_changes_them(api):
     assert api.post("/v1/entries", json={"entries": [ENTRY]}, headers=api.key("read")).status_code == 403
     owner, other = api.key("write", "a.example"), api.key("write", "b.example")
     assert api.post("/v1/entries", json={"entries": [ENTRY]}, headers=owner).json()["upserted"] == 1
-    api.post("/v1/entries", json={"entries": [dict(ENTRY, name="Someone Else")]}, headers=other)
+    assert api.post("/v1/entries", json={"entries": [dict(ENTRY, name="Someone Else")]}, headers=other).json()["upserted"] == 0
     api.delete("/v1/entries/" + ENTRY["uuid"], headers=other)
     listed = api.get("/v1/entries", headers=other).json()["entries"]
     assert [(e["name_raw"], e["source_site"], e["status"]) for e in listed] == [("Ivan Ivanov", "a.example", "active")]
@@ -53,6 +53,50 @@ def test_the_list_is_read_only_with_a_key(api, query):
         r = api.get("/v1/entries" + query, headers=headers)
         assert r.status_code == code and "Ivan" not in r.text and "888" not in r.text
     assert len(api.get("/v1/entries" + query, headers=api.key("read")).json()["entries"]) == 1
+
+
+def test_a_revoked_key_stops_working_and_the_others_go_on(api, capsys):
+    leaked, good = api.key("write", "a.example"), api.key("write", "b.example")
+    api.get("/v1/whoami", headers=leaked)
+    assert api.manage.main(["list-keys"]) == 0
+    rows = [line.split("\t") for line in capsys.readouterr().out.splitlines()[1:]]
+    used = {site: last for _, site, _, _, _, last in rows}
+    assert used == {"a.example": api.main.now_iso()[:10], "b.example": "unknown"}
+    key_id = next(r[0] for r in rows if r[1] == "a.example")
+    assert api.manage.main(["revoke-key", key_id[:4]]) == 1  # too short to be sure
+    assert api.get("/v1/whoami", headers=leaked).status_code == 200
+    assert api.manage.main(["revoke-key", key_id]) == 0
+    assert api.get("/v1/whoami", headers=leaked).status_code == 403
+    assert api.post("/v1/entries", json={"entries": [ENTRY]}, headers=leaked).status_code == 403
+    assert api.get("/v1/whoami", headers=good).status_code == 200
+
+
+def test_a_key_can_have_a_last_day(api, monkeypatch):
+    short, endless = api.key("read", days=30), api.key("read")
+    assert api.get("/v1/entries", headers=short).status_code == 200
+    later = api.main.utc_text(api.main.datetime.timedelta(days=31))
+    monkeypatch.setattr(api.main, "now_iso", lambda: later)
+    assert api.get("/v1/entries", headers=short).status_code == 403
+    assert api.get("/v1/entries", headers=endless).status_code == 200
+
+
+def test_a_database_of_an_earlier_version_is_brought_up_to_date(api):
+    conn = api.main.db()
+    conn.executescript("""DROP TABLE api_keys;
+        CREATE TABLE api_keys (key_hash TEXT PRIMARY KEY, site_domain TEXT, scope TEXT DEFAULT 'read', created_at TEXT);
+        DROP TABLE entries;
+        CREATE TABLE entries (uuid TEXT PRIMARY KEY, phone_norm TEXT DEFAULT '', phone_raw TEXT DEFAULT '',
+            name_norm TEXT DEFAULT '', name_raw TEXT DEFAULT '', reason TEXT DEFAULT 'other', note TEXT DEFAULT '',
+            source_site TEXT DEFAULT '', status TEXT DEFAULT 'active', updated_at TEXT);
+        INSERT INTO entries (uuid, name_raw, status, updated_at) VALUES
+            ('entry-new', 'N', 'active', '2030-02-02 00:00:00'), ('entry-old', 'O', 'active', '2030-01-01 00:00:00'),
+            ('entry-gone', 'G', 'removed', '2029-01-01 00:00:00');""")
+    conn.close()
+    api.main.init_db()
+    api.main.init_db()
+    owner = api.key()
+    assert api.get("/v1/whoami", headers=owner).status_code == 200
+    assert follow(api, owner)[0] == [["old", "new", "gone"]]
 
 
 def stored(api):
@@ -110,6 +154,75 @@ def test_entries_removed_before_erasing_existed_are_cleaned_at_start(api):
     assert stored(api) == before
 
 
+def push(api, headers, *names, **fields):
+    entries = [dict(ENTRY, uuid=f"entry-{name}", name=name, **fields) for name in names]
+    assert api.post("/v1/entries", json={"entries": entries}, headers=headers).status_code == 200
+
+
+def follow(api, headers, cursor=0):
+    """What a store does: asks until nothing is left. Returns the ids it got, page by page, and its new cursor."""
+    pages = []
+    while True:
+        answer = api.get(f"/v1/entries?cursor={cursor}", headers=headers).json()
+        pages.append([e["uuid"].removeprefix("entry-") for e in answer["entries"]])
+        cursor = answer["cursor"]
+        if not answer["has_more"]:
+            return pages, cursor
+
+
+def test_a_store_gets_a_long_list_page_by_page(api, monkeypatch):
+    monkeypatch.setattr(api.main, "PAGE", 2)
+    owner = api.key()
+    push(api, owner, "one", "two", "three", "four", "five")
+    pages, cursor = follow(api, owner)
+    assert pages == [["one", "two"], ["three", "four"], ["five"]]
+    assert follow(api, owner, cursor) == ([[]], cursor)
+
+
+def test_no_change_is_missed_however_close_in_time(api, monkeypatch):
+    monkeypatch.setattr(api.main, "now_iso", lambda: "2030-01-01 00:00:00")  # one second holds it all
+    owner = api.key()
+    push(api, owner, "zoe", "bob")
+    pages, cursor = follow(api, owner)
+    assert pages == [["zoe", "bob"]]
+    push(api, owner, "ann")
+    push(api, owner, "zoe", note="changed")
+    api.delete("/v1/entries/entry-bob", headers=owner)
+    pages, cursor = follow(api, owner, cursor)
+    assert pages == [["ann", "zoe", "bob"]]
+    assert follow(api, owner, cursor)[0] == [[]]
+
+
+def test_a_store_that_asks_by_time_misses_nothing_either(api, monkeypatch):
+    clock = ["2030-01-01 00:00:00"]
+    monkeypatch.setattr(api.main, "now_iso", lambda: clock[0])
+    monkeypatch.setattr(api.main, "PAGE_WITHOUT_CURSOR", 2)
+    owner = api.key()
+    for name in ("one", "two", "three"):
+        clock[0] = f"2030-01-01 00:00:0{len(name)}"
+        push(api, owner, name)
+    first = api.get("/v1/entries", headers=owner).json()
+    assert (len(first["entries"]), first["has_more"], first["now"]) == (2, True, "2030-01-01 00:00:03")
+    clock[0] = "2030-01-01 00:00:09"
+    monkeypatch.setattr(api.main, "PAGE_WITHOUT_CURSOR", 10)
+    second = api.get("/v1/entries?since=" + first["now"], headers=owner).json()
+    assert "entry-three" in [e["uuid"] for e in second["entries"]] and second["now"] == clock[0]
+    push(api, owner, "late")  # in the second the store has just asked in
+    third = api.get("/v1/entries?since=" + second["now"], headers=owner).json()
+    assert [e["uuid"] for e in third["entries"]] == ["entry-late"]
+
+
+def test_a_cursor_from_before_a_restored_backup_starts_over(api):
+    owner = api.key()
+    push(api, owner, "one")
+    assert follow(api, owner, 50) == ([["one"]], 1)
+
+
+def test_an_odd_cursor_is_refused(api):
+    for cursor in ("-1", "x", str(2**70)):
+        assert api.get("/v1/entries?cursor=" + cursor, headers=api.key()).status_code == 422
+
+
 @pytest.mark.parametrize("uuid", [
     pytest.param("x" * 65, id="too long"),
     pytest.param("short", id="too short"),
@@ -127,6 +240,14 @@ def test_one_push_is_bounded(api):
     assert api.post("/v1/entries", json={"entries": many[:-1]}, headers=api.key()).json()["upserted"] == api.main.MAX_ENTRIES
 
 
+def test_a_push_that_breaks_halfway_stores_nothing(api, monkeypatch):
+    calls = iter(["Good One"])
+    monkeypatch.setattr(api.main, "norm_name", lambda s: next(calls))
+    with pytest.raises(Exception):
+        api.post("/v1/entries", json={"entries": [ENTRY, dict(ENTRY, uuid="second-one")]}, headers=api.key())
+    assert stored(api) == []
+
+
 def test_an_oversized_body_is_refused_before_it_is_parsed(api):
     big = "x" * (api.main.MAX_BODY_BYTES + 1)
     r = api.post("/v1/appeal", content=big, headers={"Content-Type": "application/json"})
@@ -141,10 +262,38 @@ def test_the_appeal_form_runs_out_per_visitor(api):
     assert api.post("/v1/appeal", json={"message": "x", "website": "spam"}).status_code == 200
 
 
-def test_the_appeal_form_runs_out_for_everyone_together(api, monkeypatch):
+def test_an_empty_appeal_spends_nothing(api):
+    codes = [api.post("/v1/appeal", json={"message": " "}).status_code for _ in range(api.main.APPEALS_PER_IP[0] + 1)]
+    assert set(codes) == {400}
+    assert api.post("/v1/appeal", json={"message": "please remove me"}).status_code == 200
+
+
+def test_many_appeals_from_others_do_not_close_the_form(api, monkeypatch, capsys):
     monkeypatch.setattr(api.main, "APPEALS_TOTAL", (2, 86400))
     monkeypatch.setattr(api.main, "APPEALS_PER_IP", (100, 3600))
-    assert [api.post("/v1/appeal", json={"message": "m"}).status_code for _ in range(3)] == [200, 200, 429]
+    monkeypatch.setattr(api.main, "APPEALS_HELD_MAX", 2)
+    assert [api.post("/v1/appeal", json={"message": f"m{n}"}).status_code for n in range(5)] == [200] * 4 + [429]
+    api.manage.main(["appeals"])
+    printed = capsys.readouterr().out.splitlines()
+    assert ["[new]" in line for line in printed] == [True, True, False, False]
+
+
+@pytest.mark.parametrize("one, other, same", [
+    ("198.51.100.1", "198.51.100.2", False),
+    ("2001:db8:1:1::1", "2001:db8:1:1::2", True),
+    ("2001:db8:1:1::1", "2001:db8:1:2::1", False),
+])
+def test_who_counts_as_one_visitor(api, one, other, same):
+    def appeals(address, count):
+        client = TestClient(api.main.app, client=(address, 50000))
+        return [client.post("/v1/appeal", json={"message": "m"}).status_code for _ in range(count)][-1]
+    assert appeals(one, api.main.APPEALS_PER_IP[0]) == 200
+    assert appeals(other, 1) == (429 if same else 200)
+
+
+def test_the_proxy_names_the_visitor_behind_cloudflare():
+    vhost = (Path(__file__).resolve().parent.parent / "deploy" / "nginx-riskybuyer.conf").read_text()
+    assert "real_ip_header CF-Connecting-IP;" in vhost and "set_real_ip_from 0.0.0.0/0" not in vhost
 
 
 @pytest.mark.parametrize("path", ["/", "/terms", "/v1/entries", "/healthz", "/missing"])
@@ -190,7 +339,7 @@ def test_the_unit_matches_the_layout_of_the_host():
 
 def test_appeals_are_printed_without_control_characters(api, capsys):
     api.post("/v1/appeal", json={"name": "A\x1b[2JB", "message": "line\r\nnext"})
-    importlib.import_module("app.manage").list_appeals()
+    api.manage.main(["appeals"])
     out = capsys.readouterr().out
     assert "\x1b" not in out and "\r" not in out and "A?[2JB" in out
 

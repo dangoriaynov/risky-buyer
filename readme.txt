@@ -94,7 +94,8 @@ When sync is enabled:
 * The plugin periodically requests the shared list (GET) to extend your local
   checks. Reading the list requires an API key.
 * If your API key allows writing, the plugin sends your own entries to the service
-  to be shared: phone, name, reason, note, and your site's domain.
+  to be shared: phone, name, reason, note, and your site's domain. When you delete
+  one of them, the plugin asks the service to erase it (only its identifier is sent).
 
 The service is provided by the plugin author. Terms of Use:
 https://riskybuyer.com/terms — Privacy Policy: https://riskybuyer.com/privacy

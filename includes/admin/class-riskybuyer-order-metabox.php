@@ -215,7 +215,9 @@ class Riskybuyer_Order_Metabox {
 			echo '</p>';
 
 			if ( $bl->can_manage() ) {
-				echo '<button type="button" class="button rb-unmark-btn" data-uuid="' . esc_attr( $entry['uuid'] ) . '">' . esc_html__( 'Remove from list', 'riskybuyer' ) . '</button>';
+				// Another site's entry can only be switched off here; the shared list keeps it.
+				$own = $bl->provider()->source_site() === $src;
+				echo '<button type="button" class="button rb-unmark-btn" data-uuid="' . esc_attr( $entry['uuid'] ) . '">' . ( $own ? esc_html__( 'Remove from list', 'riskybuyer' ) : esc_html__( 'Do not mark on this site', 'riskybuyer' ) ) . '</button>';
 			} else {
 				echo '<p class="rb-meta"><em>' . esc_html__( 'Only an administrator can remove.', 'riskybuyer' ) . '</em></p>';
 			}
