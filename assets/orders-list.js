@@ -23,7 +23,7 @@
 			tr.style.setProperty( '--rb-bd', info.color );
 			tr.style.setProperty( '--rb-bg', rgba( info.color, 0.08 ) );
 
-			var cell = tr.querySelector( 'td.column-order_number, td.order_number' ) || tr.querySelectorAll( 'td' )[0];
+			var cell = tr.querySelector( '.column-order_number' ); // a th or a td, depending on the WordPress version
 			if ( cell ) {
 				var b = document.createElement( 'span' );
 				b.className = 'rb-badge';
