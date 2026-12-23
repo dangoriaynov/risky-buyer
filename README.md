@@ -92,13 +92,11 @@ legacy orders screen.
 - **Release:** bump the version in `riskybuyer.php` (header `Version:` and the
   `RISKYBUYER_VERSION` constant) and `readme.txt` (`Stable tag` + a `Changelog`
   entry), then rebuild the zip.
-- **Deploy to the live site:** the slug/folder and main file became `riskybuyer`
-  in v1.0.2 (previously `risky-buyer`). On the existing install this is a one-time
-  migration: rsync the built plugin into `wp-content/plugins/riskybuyer/`, remove
-  the old `wp-content/plugins/risky-buyer/` folder, restore ownership, and
-  re-activate the plugin once (the main-file rename deactivates the old copy).
-  From v1.0.2 on the folder name and main file are stable again. The central
-  FastAPI service under `server/` is deployed separately — see `server/README.md`.
+- **Deploy to the live site:** the shop still runs the plugin as `risky-buyer/risky-buyer.php`
+  (the names before v1.0.2). Replace the folder's contents and save the main file under that
+  old name, or WordPress deactivates the plugin. Then run
+  `wp eval 'Riskybuyer_Local_Table_Provider::maybe_install();'` or open any admin page: it upgrades
+  the tables. The central FastAPI service under `server/` is deployed separately, see `server/README.md`.
 
 ## Central sync
 
