@@ -12,6 +12,21 @@ it( 'an order is marked by phone however it is written, or by name', function ()
 	same( array( $by_phone => 'fake', $by_name => 'uncollected' ), $marked, 'marked orders' );
 } );
 
+it( 'a landline is one number with and without the country code', function () {
+	flag( '+359 2 812 3456', '', 'fake' );
+	$local = order( '02 812 3456', 'A B' );
+	$full  = order( '+35928123456', 'C D' );
+	$ids   = array_keys( marked() );
+	sort( $ids );
+	same( array( $local->get_id(), $full->get_id() ), $ids, 'marked orders' );
+
+	$others = function ( $order ) {
+		return Riskybuyer_Orders::by_phone( Riskybuyer_Blacklist::normalize_phone( $order->get_billing_phone() ), $order->get_id(), 12 );
+	};
+	same( array( $full->get_id() ), $others( $local ), 'other orders of the one with 0' );
+	same( array( $local->get_id() ), $others( $full ), 'other orders of the one with +359' );
+} );
+
 it( 'the phone says more than the name', function () {
 	flag( '0888123456', '', 'abusive' );
 	flag( '', 'Иван Петров', 'other' );
