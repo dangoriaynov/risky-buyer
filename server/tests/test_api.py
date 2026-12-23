@@ -40,7 +40,7 @@ def test_only_a_write_key_adds_entries_and_only_the_owner_changes_them(api):
     assert api.post("/v1/entries", json={"entries": [ENTRY]}, headers=api.key("read")).status_code == 403
     owner, other = api.key("write", "a.example"), api.key("write", "b.example")
     assert api.post("/v1/entries", json={"entries": [ENTRY]}, headers=owner).json()["upserted"] == 1
-    api.post("/v1/entries", json={"entries": [dict(ENTRY, name="Someone Else")]}, headers=other)
+    assert api.post("/v1/entries", json={"entries": [dict(ENTRY, name="Someone Else")]}, headers=other).json()["upserted"] == 0
     api.delete("/v1/entries/" + ENTRY["uuid"], headers=other)
     listed = api.get("/v1/entries", headers=other).json()["entries"]
     assert [(e["name_raw"], e["source_site"], e["status"]) for e in listed] == [("Ivan Ivanov", "a.example", "active")]
@@ -125,6 +125,14 @@ def test_one_push_is_bounded(api):
     many = [dict(ENTRY, uuid="%036d" % i) for i in range(api.main.MAX_ENTRIES + 1)]
     assert api.post("/v1/entries", json={"entries": many}, headers=api.key()).status_code == 422
     assert api.post("/v1/entries", json={"entries": many[:-1]}, headers=api.key()).json()["upserted"] == api.main.MAX_ENTRIES
+
+
+def test_a_push_that_breaks_halfway_stores_nothing(api, monkeypatch):
+    calls = iter(["Good One"])
+    monkeypatch.setattr(api.main, "norm_name", lambda s: next(calls))
+    with pytest.raises(Exception):
+        api.post("/v1/entries", json={"entries": [ENTRY, dict(ENTRY, uuid="second-one")]}, headers=api.key())
+    assert stored(api) == []
 
 
 def test_an_oversized_body_is_refused_before_it_is_parsed(api):

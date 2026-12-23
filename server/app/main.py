@@ -21,6 +21,7 @@ import datetime
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from typing import List, Optional
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -115,6 +116,17 @@ def db() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA secure_delete = ON")  # erased names and phones must not linger in the file
     return conn
+
+
+@contextmanager
+def session():
+    """One unit of work: committed as a whole, or not at all, and the connection is always closed."""
+    conn = db()
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 # What a removed entry holds instead of the person's data.
@@ -216,9 +228,8 @@ def require_key(authorization: Optional[str]) -> sqlite3.Row:
         raise HTTPException(status_code=401, detail="Missing API key")
     key = authorization.split(" ", 1)[1].strip()
     key_hash = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    conn = db()
-    row = conn.execute("SELECT * FROM api_keys WHERE key_hash = ?", (key_hash,)).fetchone()
-    conn.close()
+    with session() as conn:
+        row = conn.execute("SELECT * FROM api_keys WHERE key_hash = ?", (key_hash,)).fetchone()
     if not row:
         raise HTTPException(status_code=403, detail="Invalid API key")
     return row
@@ -299,48 +310,45 @@ def list_entries(since: Optional[str] = None, authorization: Optional[str] = Hea
 def upsert_entries(payload: EntriesIn, authorization: Optional[str] = Header(default=None)):
     key = require_write(authorization)
     domain = key["site_domain"]
-    conn = db()
     upserted = 0
-    for e in payload.entries:
-        uuid = (e.uuid or "").strip() or secrets.token_hex(16)
-        if not _UUID_RE.match(uuid):
-            continue
-        if e.status == "removed":
-            upserted += erase_entry(conn, uuid, domain)
-            continue
-        row = {
-            "uuid": uuid,
-            "phone_norm": norm_phone(e.phone),
-            "phone_raw": (e.phone or "")[:64],
-            "name_norm": norm_name(e.name),
-            "name_raw": (e.name or "")[:191],
-            "reason": valid_reason(e.reason),
-            "note": (e.note or "")[:1000],
-            "source_site": domain,
-            "status": "active",
-            "updated_at": now_iso(),
-        }
-        if not row["phone_norm"] and not row["name_norm"]:
-            continue
-        # Insert new; on uuid conflict, update ONLY if this key owns the row.
-        conn.execute(
-            """
-            INSERT INTO entries (uuid, phone_norm, phone_raw, name_norm, name_raw,
-                                 reason, note, source_site, status, updated_at)
-            VALUES (:uuid, :phone_norm, :phone_raw, :name_norm, :name_raw,
-                    :reason, :note, :source_site, :status, :updated_at)
-            ON CONFLICT(uuid) DO UPDATE SET
-                phone_norm = excluded.phone_norm, phone_raw = excluded.phone_raw,
-                name_norm = excluded.name_norm, name_raw = excluded.name_raw,
-                reason = excluded.reason, note = excluded.note,
-                status = excluded.status, updated_at = excluded.updated_at
-            WHERE entries.source_site = :source_site
-            """,
-            row,
-        )
-        upserted += 1
-    conn.commit()
-    conn.close()
+    with session() as conn:
+        for e in payload.entries:
+            uuid = (e.uuid or "").strip() or secrets.token_hex(16)
+            if not _UUID_RE.match(uuid):
+                continue
+            if e.status == "removed":
+                upserted += erase_entry(conn, uuid, domain)
+                continue
+            row = {
+                "uuid": uuid,
+                "phone_norm": norm_phone(e.phone),
+                "phone_raw": (e.phone or "")[:64],
+                "name_norm": norm_name(e.name),
+                "name_raw": (e.name or "")[:191],
+                "reason": valid_reason(e.reason),
+                "note": (e.note or "")[:1000],
+                "source_site": domain,
+                "status": "active",
+                "updated_at": now_iso(),
+            }
+            if not row["phone_norm"] and not row["name_norm"]:
+                continue
+            # Insert new; on uuid conflict, update ONLY if this key owns the row.
+            upserted += conn.execute(
+                """
+                INSERT INTO entries (uuid, phone_norm, phone_raw, name_norm, name_raw,
+                                     reason, note, source_site, status, updated_at)
+                VALUES (:uuid, :phone_norm, :phone_raw, :name_norm, :name_raw,
+                        :reason, :note, :source_site, :status, :updated_at)
+                ON CONFLICT(uuid) DO UPDATE SET
+                    phone_norm = excluded.phone_norm, phone_raw = excluded.phone_raw,
+                    name_norm = excluded.name_norm, name_raw = excluded.name_raw,
+                    reason = excluded.reason, note = excluded.note,
+                    status = excluded.status, updated_at = excluded.updated_at
+                WHERE entries.source_site = :source_site
+                """,
+                row,
+            ).rowcount
     return {"ok": True, "upserted": upserted}
 
 
@@ -357,23 +365,19 @@ def submit_appeal(payload: AppealIn, request: Request):
     message = ( payload.message or "" ).strip()[:2000]
     if "" == name and "" == phone and "" == message:
         raise HTTPException(status_code=400, detail="Empty appeal")
-    conn = db()
-    conn.execute(
-        "INSERT INTO appeals (name, phone, message, status, created_at) VALUES (?, ?, ?, 'new', ?)",
-        (name, phone, message, now_iso()),
-    )
-    conn.commit()
-    conn.close()
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO appeals (name, phone, message, status, created_at) VALUES (?, ?, ?, 'new', ?)",
+            (name, phone, message, now_iso()),
+        )
     return {"ok": True}
 
 
 @app.delete("/v1/entries/{uuid}")
 def delete_entry(uuid: str, authorization: Optional[str] = Header(default=None)):
     key = require_write(authorization)
-    conn = db()
-    erase_entry(conn, uuid, key["site_domain"])
-    conn.commit()
-    conn.close()
+    with session() as conn:
+        erase_entry(conn, uuid, key["site_domain"])
     return {"ok": True}
 
 
