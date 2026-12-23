@@ -4,7 +4,7 @@ Tags: woocommerce, orders, customers, blacklist, fraud
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.0.3
+Stable tag: 1.0.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -101,6 +101,14 @@ The service is provided by the plugin author. Terms of Use:
 https://riskybuyer.com/terms — Privacy Policy: https://riskybuyer.com/privacy
 
 == Changelog ==
+
+= 1.0.4 =
+* Removing a customer erases their data in your shop's database too, also for customers removed before this update.
+* Shared list: removing an entry asks the service to erase it. The list is followed without gaps and long lists are sent in parts.
+* Reading the shared list needs an API key.
+* Customer search and the list find a phone in any spelling, also with a leading 0. A landline is one number with and without the country code.
+* Orders list: the badge stands in the order column again.
+* Order screen: other orders of the buyer no longer include drafts and trashed orders.
 
 = 1.0.3 =
 * Added a "Settings" link to the plugin's row on the Plugins screen.
