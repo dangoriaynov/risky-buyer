@@ -62,6 +62,8 @@ class Riskybuyer_Settings {
 	public static function state() {
 		$d = array(
 			'last_sync'    => 0,
+			'server'       => '',
+			'cursor'       => 0,
 			'last_since'   => '',
 			'cached'       => 0,
 			'last_added'   => 0,

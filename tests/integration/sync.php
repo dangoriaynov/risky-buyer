@@ -33,15 +33,79 @@ it( 'a shop that did not opt in contacts nobody', function () {
 it( 'people other shops reported mark the orders here', function () {
 	sync_on();
 	$order = order( '0888123456', 'Someone' );
-	serve( 200, array( 'entries' => array( shared() ), 'now' => '2030-01-02T04:00:00Z' ) );
+	serve( 200, array( 'entries' => array( shared() ), 'cursor' => 7, 'has_more' => false ) );
 	same( true, pull(), 'pull' );
 	same( array( $order->get_id() => 'uncollected' ), marked(), 'marked orders' );
 	same( 'Bearer secret', Shop_Tests::$sent[0]['args']['headers']['Authorization'], 'key' );
-	same( 'https://list.test/v1/entries', Shop_Tests::$sent[0]['url'], 'first request' );
+	same( 'https://list.test/v1/entries?cursor=0', Shop_Tests::$sent[0]['url'], 'first request' );
 
 	pull();
-	same( 'https://list.test/v1/entries?since=2030-01-02T04%3A00%3A00Z', Shop_Tests::$sent[1]['url'], 'second request asks only for what is new' );
+	same( 'https://list.test/v1/entries?cursor=7', Shop_Tests::$sent[1]['url'], 'second request asks only for what is new' );
 	same( array( 1, 0 ), array( Riskybuyer_Settings::state()['cached'], Riskybuyer_Settings::state()['last_added'] ), 'cached, added the second time' );
+} );
+
+/** A server that keeps $people and gives them out $size at a time. */
+function serve_pages( array $people, $size, $break_at = PHP_INT_MAX ) {
+	Shop_Tests::$server = function ( $url ) use ( $people, $size, $break_at ) {
+		parse_str( wp_parse_url( $url, PHP_URL_QUERY ), $query );
+		$from = (int) $query['cursor'];
+		if ( $from >= $break_at ) {
+			return array( 500, '' );
+		}
+		$page = array_slice( $people, $from, $size );
+		return array( 200, array( 'entries' => $page, 'cursor' => $from + count( $page ), 'has_more' => $from + $size < count( $people ) ) );
+	};
+}
+
+function crowd( $count ) {
+	return array_map(
+		function ( $n ) {
+			return shared( array( 'uuid' => sprintf( 'person-%04d', $n ), 'phone_raw' => sprintf( '0888%06d', $n ), 'name_raw' => '' ) );
+		},
+		range( 1, $count )
+	);
+}
+
+it( 'a long list arrives whole, and a pull cut short goes on where it stopped', function () {
+	sync_on();
+	$last = order( '0888000005', 'Someone' );
+	serve_pages( crowd( 5 ), 2, 4 );
+	same( false, pull(), 'cut short' );
+	same( 4, Riskybuyer_Settings::state()['cached'], 'kept' );
+	serve_pages( crowd( 5 ), 2 );
+	Shop_Tests::$sent = array();
+	same( true, pull(), 'pull' );
+	same( array( 'https://list.test/v1/entries?cursor=4' ), wp_list_pluck( Shop_Tests::$sent, 'url' ), 'requests' );
+	same( array( $last->get_id() ), array_keys( marked() ), 'marked orders' );
+	same( array( 5, 1 ), array( Riskybuyer_Settings::state()['cached'], Riskybuyer_Settings::state()['last_added'] ), 'cached, added' );
+} );
+
+it( 'a server without cursors is asked by time', function () {
+	sync_on();
+	serve( 200, array( 'entries' => array( shared() ), 'now' => '2030-01-02 04:00:00' ) );
+	pull();
+	pull();
+	same( 'https://list.test/v1/entries?cursor=0&since=2030-01-02%2004%3A00%3A00', Shop_Tests::$sent[1]['url'], 'second request' );
+	serve( 200, array( 'entries' => array(), 'now' => '2030-01-02 04:00:00', 'has_more' => true ) );
+	$before = count( Shop_Tests::$sent );
+	pull();
+	same( $before + 1, count( Shop_Tests::$sent ), 'a server that stands still is not asked for ever' );
+} );
+
+it( 'a new server replaces the people of the old one', function () {
+	sync_on();
+	$old = order( '0888123456', 'A' );
+	$new = order( '0888000001', 'B' );
+	serve( 200, array( 'entries' => array( shared() ), 'cursor' => 90 ) );
+	pull();
+	Riskybuyer_Settings::update( array( 'sync_enabled' => 1, 'server_url' => 'https://new.test/v1', 'api_key' => 'k' ) );
+	Shop_Tests::$server = null;
+	pull();
+	same( array( $old->get_id() ), array_keys( marked() ), 'while the new one does not answer' );
+	serve_pages( crowd( 1 ), 10 );
+	pull();
+	same( 'https://new.test/v1/entries?cursor=0', end( Shop_Tests::$sent )['url'], 'request' );
+	same( array( $new->get_id() ), array_keys( marked() ), 'marked orders' );
 } );
 
 it( 'a person removed from the shared list is no longer marked', function () {

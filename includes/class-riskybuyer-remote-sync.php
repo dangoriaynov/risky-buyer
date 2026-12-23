@@ -143,7 +143,7 @@ class Riskybuyer_Remote_Sync {
 	}
 
 	/**
-	 * Pull entries from the server into the cache. Returns true on success.
+	 * Pull what changed on the server into the cache, page by page. Returns true on success.
 	 *
 	 * @return bool
 	 */
@@ -152,14 +152,66 @@ class Riskybuyer_Remote_Sync {
 			return false;
 		}
 
-		$state = Riskybuyer_Settings::state();
-		$url   = Riskybuyer_Settings::server_url() . '/entries';
-		if ( ! empty( $state['last_since'] ) ) {
-			$url = add_query_arg( 'since', rawurlencode( $state['last_since'] ), $url );
+		$server = Riskybuyer_Settings::server_url();
+		$state  = Riskybuyer_Settings::state();
+		// Another server has other people and counts its changes from its own beginning.
+		$moved = '' !== $state['server'] && $server !== $state['server'];
+		if ( $moved ) {
+			$state['cursor']     = 0;
+			$state['last_since'] = '';
 		}
+		$added   = 0;
+		$updated = 0;
 
+		do {
+			$body = $this->fetch_page( $server, $state );
+			if ( null === $body ) {
+				return false;
+			}
+			if ( $moved ) {
+				$this->clear_cache();
+				$moved = false;
+			}
+			$counts   = $this->upsert_cache( isset( $body['entries'] ) && is_array( $body['entries'] ) ? $body['entries'] : array() );
+			$added   += $counts['inserted'];
+			$updated += $counts['updated'];
+
+			$more = ! empty( $body['has_more'] );
+			$from = isset( $body['cursor'] ) ? (int) $state['cursor'] : $state['last_since'];
+			if ( isset( $body['cursor'] ) ) {
+				$state['cursor'] = (int) $body['cursor'];
+			}
+			if ( ! empty( $body['now'] ) ) {
+				$state['last_since'] = sanitize_text_field( $body['now'] );
+			}
+			$to = isset( $body['cursor'] ) ? (int) $state['cursor'] : $state['last_since'];
+
+			// Saved after every page: a pull cut short goes on from here.
+			$state['server']       = $server;
+			$state['last_sync']    = time();
+			$state['last_error']   = '';
+			$state['cached']       = $this->cache_count();
+			$state['last_added']   = $added;
+			$state['last_updated'] = $updated;
+			Riskybuyer_Settings::set_state( $state );
+		} while ( $more && $from !== $to );
+		return true;
+	}
+
+	/**
+	 * One page of the list, or null when it could not be had (the reason is recorded).
+	 *
+	 * @param string $server Server base URL.
+	 * @param array  $state  Sync state: where to go on from.
+	 * @return array|null
+	 */
+	protected function fetch_page( $server, $state ) {
+		$query = array( 'cursor' => (int) $state['cursor'] );
+		if ( 0 === $query['cursor'] && '' !== $state['last_since'] ) {
+			$query['since'] = rawurlencode( $state['last_since'] ); // a server that does not know cursors goes by this
+		}
 		$res = wp_remote_get(
-			$url,
+			add_query_arg( $query, $server . '/entries' ),
 			array(
 				'timeout' => 15,
 				'headers' => $this->headers(),
@@ -167,38 +219,19 @@ class Riskybuyer_Remote_Sync {
 		);
 		if ( is_wp_error( $res ) ) {
 			$this->record_error( $res->get_error_message() );
-			return false;
+			return null;
 		}
 		$code = (int) wp_remote_retrieve_response_code( $res );
 		if ( 401 === $code || 403 === $code ) {
 			$this->record_error( __( 'The server requires a valid API key to read the shared list.', 'riskybuyer' ) );
-			return false;
+			return null;
 		}
-		if ( 200 !== $code ) {
+		$body = json_decode( wp_remote_retrieve_body( $res ), true );
+		if ( 200 !== $code || ! is_array( $body ) ) {
 			$this->record_error( 'HTTP ' . $code );
-			return false;
+			return null;
 		}
-
-		$body    = json_decode( wp_remote_retrieve_body( $res ), true );
-		$entries = array();
-		if ( isset( $body['entries'] ) && is_array( $body['entries'] ) ) {
-			$entries = $body['entries'];
-		} elseif ( is_array( $body ) ) {
-			$entries = $body;
-		}
-		$counts = $this->upsert_cache( $entries );
-
-		$st               = Riskybuyer_Settings::state();
-		$st['last_sync']  = time();
-		$st['last_error'] = '';
-		if ( ! empty( $body['now'] ) ) {
-			$st['last_since'] = $body['now'];
-		}
-		$st['cached']        = $this->cache_count();
-		$st['last_added']    = (int) $counts['inserted'];
-		$st['last_updated']  = (int) $counts['updated'];
-		Riskybuyer_Settings::set_state( $st );
-		return true;
+		return $body;
 	}
 
 	/**
@@ -212,6 +245,7 @@ class Riskybuyer_Remote_Sync {
 		$t        = Riskybuyer_Local_Table_Provider::cache_table();
 		$inserted = 0;
 		$updated  = 0;
+		$known    = $this->cached_uuids( array_filter( wp_list_pluck( $entries, 'uuid' ) ) );
 
 		foreach ( $entries as $e ) {
 			$uuid = isset( $e['uuid'] ) ? sanitize_text_field( $e['uuid'] ) : '';
@@ -234,12 +268,12 @@ class Riskybuyer_Remote_Sync {
 			);
 
 			// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
-			$exists = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$t} WHERE uuid = %s", $uuid ) );
-			if ( $exists ) {
+			if ( isset( $known[ $uuid ] ) ) {
 				$wpdb->update( $t, $row, array( 'uuid' => $uuid ) );
 				++$updated;
 			} else {
 				$wpdb->insert( $t, $row );
+				$known[ $uuid ] = true;
 				++$inserted;
 			}
 			// phpcs:enable
@@ -252,6 +286,24 @@ class Riskybuyer_Remote_Sync {
 	}
 
 	/**
+	 * Which of these entries the cache already holds: [ uuid => true ].
+	 *
+	 * @param array $uuids Entry uuids.
+	 * @return array<string,bool>
+	 */
+	protected function cached_uuids( array $uuids ) {
+		global $wpdb;
+		$t     = Riskybuyer_Local_Table_Provider::cache_table();
+		$found = array();
+		foreach ( array_chunk( array_map( 'strval', $uuids ), 500 ) as $some ) {
+			$in = implode( ',', array_fill( 0, count( $some ), '%s' ) );
+			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
+			$found += array_fill_keys( $wpdb->get_col( $wpdb->prepare( "SELECT uuid FROM {$t} WHERE uuid IN ({$in})", $some ) ), true );
+		}
+		return $found;
+	}
+
+	/**
 	 * Active cached entries (for merging into the matcher).
 	 *
 	 * @return array<int,array>
@@ -260,7 +312,7 @@ class Riskybuyer_Remote_Sync {
 		global $wpdb;
 		$t = Riskybuyer_Local_Table_Provider::cache_table();
 		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
-		$rows = $wpdb->get_results( "SELECT * FROM {$t} WHERE status = 'active' ORDER BY updated_at DESC LIMIT 5000", ARRAY_A );
+		$rows = $wpdb->get_results( "SELECT * FROM {$t} WHERE status = 'active' ORDER BY updated_at DESC LIMIT 100000", ARRAY_A );
 		// phpcs:enable
 		return $rows ? $rows : array();
 	}
