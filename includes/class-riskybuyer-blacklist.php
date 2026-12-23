@@ -413,12 +413,15 @@ class Riskybuyer_Blacklist {
 		if ( ! $order instanceof WC_Order ) {
 			return null;
 		}
-		$phone = self::normalize_phone( $order->get_billing_phone() );
-		$name  = self::normalize_name( trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() ) );
-		if ( '' === $name ) {
-			$name = self::normalize_name( trim( $order->get_shipping_first_name() . ' ' . $order->get_shipping_last_name() ) );
-		}
-		return $this->match( $phone, $name );
+		return $this->match_customer( Riskybuyer_Orders::customer( $order ) );
+	}
+
+	/**
+	 * @param array{name:string,phone:string} $customer As written in the order.
+	 * @return array|null Matched entry or null.
+	 */
+	public function match_customer( $customer ) {
+		return $this->match( self::normalize_phone( $customer['phone'] ), self::normalize_name( $customer['name'] ) );
 	}
 
 	/**
@@ -454,24 +457,9 @@ class Riskybuyer_Blacklist {
 				continue;
 			}
 
-			$parts = preg_split( '/[,;\t|]+/', $line );
-			$phone = '';
-			$name  = array();
-			foreach ( $parts as $p ) {
-				$p = trim( $p );
-				if ( '' === $p ) {
-					continue;
-				}
-				$d = preg_replace( '/\D+/', '', $p );
-				if ( '' === $phone && strlen( $d ) >= 6 ) {
-					$phone = $p;
-				} else {
-					$name[] = $p;
-				}
-			}
-			$name_str   = trim( implode( ' ', $name ) );
+			list( $name, $phone ) = self::parse_line( $line );
 			$phone_norm = self::normalize_phone( $phone );
-			$name_norm  = self::normalize_name( $name_str );
+			$name_norm  = self::normalize_name( $name );
 
 			if ( '' === $phone_norm && '' === $name_norm ) {
 				++$invalid;
@@ -485,7 +473,7 @@ class Riskybuyer_Blacklist {
 
 			$res = $this->add_entry(
 				array(
-					'name'   => $name_str,
+					'name'   => $name,
 					'phone'  => $phone,
 					'reason' => $reason,
 					'note'   => $note,
@@ -510,5 +498,23 @@ class Riskybuyer_Blacklist {
 			'skipped' => $skipped,
 			'invalid' => $invalid,
 		);
+	}
+
+	/**
+	 * @param string $line One line of a pasted list.
+	 * @return string[] [ name, phone ]
+	 */
+	protected static function parse_line( $line ) {
+		$phone = '';
+		$name  = array();
+		foreach ( preg_split( '/[,;\t|]+/', $line ) as $part ) {
+			$part = trim( $part );
+			if ( '' === $phone && strlen( preg_replace( '/\D+/', '', $part ) ) >= 6 ) {
+				$phone = $part;
+			} elseif ( '' !== $part ) {
+				$name[] = $part;
+			}
+		}
+		return array( implode( ' ', $name ), $phone );
 	}
 }

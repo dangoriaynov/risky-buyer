@@ -9,27 +9,33 @@
 		return $.post( RiskyBuyerData.ajax_url, data );
 	}
 
-	$( document ).on( 'click', '.rb-mark-btn', function ( e ) {
-		e.preventDefault();
-		var $box = $( this ).closest( '.rb-metabox' );
-		var orderId = $box.data( 'order-id' );
-		var reason = $box.find( '.rb-reason' ).val() || 'other';
-		var note = $box.find( '.rb-note-input' ).val() || '';
-		var $btn = $( this ).prop( 'disabled', true );
+	RiskyBuyerData.post = post; // for the blocks below
 
-		post( 'riskybuyer_mark', { order_id: orderId, reason: reason, note: note } )
+	function sendAndReload( $btn, action, data ) {
+		function failed( message ) {
+			window.alert( message || RiskyBuyerData.i18n.error );
+			$btn.prop( 'disabled', false );
+		}
+		$btn.prop( 'disabled', true );
+		post( action, data )
 			.done( function ( res ) {
 				if ( res && res.success ) {
 					window.location.reload();
 				} else {
-					window.alert( ( res && res.data && res.data.message ) || RiskyBuyerData.i18n.error );
-					$btn.prop( 'disabled', false );
+					failed( res && res.data && res.data.message );
 				}
 			} )
-			.fail( function () {
-				window.alert( RiskyBuyerData.i18n.error );
-				$btn.prop( 'disabled', false );
-			} );
+			.fail( function () { failed(); } );
+	}
+
+	$( document ).on( 'click', '.rb-mark-btn', function ( e ) {
+		e.preventDefault();
+		var $box = $( this ).closest( '.rb-metabox' );
+		sendAndReload( $( this ), 'riskybuyer_mark', {
+			order_id: $box.data( 'order-id' ),
+			reason: $box.find( '.rb-reason' ).val() || 'other',
+			note: $box.find( '.rb-note-input' ).val() || ''
+		} );
 	} );
 
 	$( document ).on( 'click', '.rb-reveal-mark', function () {
@@ -38,25 +44,9 @@
 
 	$( document ).on( 'click', '.rb-unmark-btn', function ( e ) {
 		e.preventDefault();
-		if ( ! window.confirm( RiskyBuyerData.i18n.confirm_remove ) ) {
-			return;
+		if ( window.confirm( RiskyBuyerData.i18n.confirm_remove ) ) {
+			sendAndReload( $( this ), 'riskybuyer_unmark', { uuid: $( this ).data( 'uuid' ) } );
 		}
-		var uuid = $( this ).data( 'uuid' );
-		var $btn = $( this ).prop( 'disabled', true );
-
-		post( 'riskybuyer_unmark', { uuid: uuid } )
-			.done( function ( res ) {
-				if ( res && res.success ) {
-					window.location.reload();
-				} else {
-					window.alert( ( res && res.data && res.data.message ) || RiskyBuyerData.i18n.error );
-					$btn.prop( 'disabled', false );
-				}
-			} )
-			.fail( function () {
-				window.alert( RiskyBuyerData.i18n.error );
-				$btn.prop( 'disabled', false );
-			} );
 	} );
 } )( jQuery );
 
@@ -74,13 +64,7 @@
 	var $keyStatus = $( '#rb-key-status' );
 	var $push = $( '#rb-push' );
 	var $msg = $( '#rb-sync-msg' );
-
-	function post( action, data ) {
-		data = data || {};
-		data.action = action;
-		data.nonce = RiskyBuyerData.nonce;
-		return $.post( RiskyBuyerData.ajax_url, data );
-	}
+	var post = RiskyBuyerData.post;
 
 	function gather() {
 		return {
@@ -351,7 +335,7 @@
 		var mine = ++asked;
 		if ( q.length < 2 ) { $results.hide().empty(); return; }
 		loading();
-		$.post( RiskyBuyerData.ajax_url, { action: 'riskybuyer_search_customers', nonce: RiskyBuyerData.nonce, q: q } )
+		RiskyBuyerData.post( 'riskybuyer_search_customers', { q: q } )
 			.done( function ( r ) {
 				if ( mine !== asked ) { return; }
 				if ( r && r.success && r.data ) { render( r.data.results ); } else { showError(); }

@@ -20,6 +20,86 @@ class Riskybuyer_Orders {
 	}
 
 	/**
+	 * The customer of an order: the billing name, or the shipping one when that says nothing, and the phone.
+	 *
+	 * @param WC_Order $order Order.
+	 * @return array{name:string,phone:string}
+	 */
+	public static function customer( $order ) {
+		return array(
+			'name'  => self::name(
+				$order->get_billing_first_name() . ' ' . $order->get_billing_last_name(),
+				$order->get_shipping_first_name() . ' ' . $order->get_shipping_last_name()
+			),
+			'phone' => (string) $order->get_billing_phone(),
+		);
+	}
+
+	protected static function name( $billing, $shipping ) {
+		return trim( '' !== Riskybuyer_Blacklist::normalize_name( $billing ) || '' === trim( $shipping ) ? $billing : $shipping );
+	}
+
+	/**
+	 * Customers of the newest orders: [ order id => [ name, phone ] ].
+	 *
+	 * @param string $status Order status, '' = every one.
+	 * @param int    $limit  Most orders to read.
+	 * @return array<int,array{name:string,phone:string}>
+	 */
+	public static function customers( $status, $limit ) {
+		$status = '' === $status || 0 === strpos( $status, 'wc-' ) ? $status : 'wc-' . $status;
+		return self::hpos() ? self::customers_from_tables( $status, $limit ) : self::customers_from_posts( $status, $limit );
+	}
+
+	protected static function customers_from_tables( $status, $limit ) {
+		global $wpdb;
+		$where = '' !== $status ? 'o.status = %s' : 'o.status NOT IN (' . self::NOT_ORDERS . ')';
+		$args  = '' !== $status ? array( $status, $limit ) : array( $limit );
+		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT o.id, ba.phone,
+				        CONCAT_WS(' ', ba.first_name, ba.last_name) billing,
+				        CONCAT_WS(' ', sa.first_name, sa.last_name) shipping
+				   FROM {$wpdb->prefix}wc_orders o
+				   LEFT JOIN {$wpdb->prefix}wc_order_addresses ba ON ba.order_id = o.id AND ba.address_type = 'billing'
+				   LEFT JOIN {$wpdb->prefix}wc_order_addresses sa ON sa.order_id = o.id AND sa.address_type = 'shipping'
+				  WHERE o.type = 'shop_order' AND {$where}
+				  ORDER BY o.date_created_gmt DESC
+				  LIMIT %d",
+				$args
+			),
+			ARRAY_A
+		);
+		// phpcs:enable
+		$out = array();
+		foreach ( (array) $rows as $r ) {
+			$out[ (int) $r['id'] ] = array(
+				'name'  => self::name( (string) $r['billing'], (string) $r['shipping'] ),
+				'phone' => (string) $r['phone'],
+			);
+		}
+		return $out;
+	}
+
+	protected static function customers_from_posts( $status, $limit ) {
+		$query = array(
+			'limit'   => $limit,
+			'orderby' => 'date',
+			'order'   => 'DESC',
+			'type'    => 'shop_order',
+		);
+		if ( '' !== $status ) {
+			$query['status'] = substr( $status, 3 );
+		}
+		$out = array();
+		foreach ( wc_get_orders( $query ) as $order ) {
+			$out[ $order->get_id() ] = self::customer( $order );
+		}
+		return $out;
+	}
+
+	/**
 	 * Billing name and phone of the newest orders whose name or phone contains $q.
 	 *
 	 * @param string $q     Search term.

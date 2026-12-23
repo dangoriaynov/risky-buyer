@@ -34,10 +34,7 @@ class Riskybuyer_Ajax {
 	 * Autocomplete: find existing shop customers (from orders) by name or phone.
 	 */
 	public function search_customers() {
-		check_ajax_referer( 'riskybuyer_ajax', 'nonce' );
-		if ( ! Riskybuyer_Blacklist::instance()->can_add() ) {
-			wp_send_json_error( array( 'message' => __( 'You do not have permission.', 'riskybuyer' ) ), 403 );
-		}
+		$this->guard_add();
 		$q = isset( $_POST['q'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['q'] ) ) ) : '';
 		if ( mb_strlen( $q ) < 2 ) {
 			wp_send_json_success( array( 'results' => array() ) );
@@ -55,7 +52,6 @@ class Riskybuyer_Ajax {
 		// Group into distinct customers (by normalized phone, else normalized name);
 		// keep the most recent name and collect their order ids.
 		$groups = array();
-		$order  = array();
 		foreach ( Riskybuyer_Orders::search( $q ) as $r ) {
 			$name  = trim( (string) $r['first_name'] . ' ' . (string) $r['last_name'] );
 			$phone = trim( (string) $r['phone'] );
@@ -74,7 +70,6 @@ class Riskybuyer_Ajax {
 					'phone'  => $phone,
 					'orders' => array(),
 				);
-				$order[]        = $key;
 			}
 			if ( count( $groups[ $key ]['orders'] ) < 8 ) {
 				$groups[ $key ]['orders'][] = (int) $r['oid'];
@@ -82,30 +77,35 @@ class Riskybuyer_Ajax {
 		}
 
 		$out = array();
-		foreach ( $order as $key ) {
-			$g     = $groups[ $key ];
+		foreach ( $groups as $g ) {
 			$phone = Riskybuyer_Blacklist::canonical_phone( $g['phone'] );
-			$nums  = array();
-			foreach ( $g['orders'] as $oid ) {
-				$o = function_exists( 'wc_get_order' ) ? wc_get_order( $oid ) : null;
-				if ( $o ) {
-					$nums[] = '#' . $o->get_order_number();
-				}
-			}
-			$label = $g['name'];
-			if ( '' !== $phone ) {
-				$label .= ' · ' . $phone;
-			}
-			if ( $nums ) {
-				$label .= ' (' . implode( ', ', $nums ) . ')';
-			}
 			$out[] = array(
 				'name'  => $g['name'],
 				'phone' => $phone,
-				'label' => $label,
+				'label' => self::customer_label( $g['name'], $phone, $g['orders'] ),
 			);
 		}
 		return $out;
+	}
+
+	protected static function customer_label( $name, $phone, array $order_ids ) {
+		$numbers = array();
+		foreach ( array_filter( array_map( 'wc_get_order', $order_ids ) ) as $order ) {
+			$numbers[] = '#' . $order->get_order_number();
+		}
+		return $name
+			. ( '' !== $phone ? ' · ' . $phone : '' )
+			. ( $numbers ? ' (' . implode( ', ', $numbers ) . ')' : '' );
+	}
+
+	/**
+	 * Shared guard for flagging: nonce + the right to work with orders.
+	 */
+	protected function guard_add() {
+		check_ajax_referer( 'riskybuyer_ajax', 'nonce' );
+		if ( ! Riskybuyer_Blacklist::instance()->can_add() ) {
+			wp_send_json_error( array( 'message' => __( 'You do not have permission.', 'riskybuyer' ) ), 403 );
+		}
 	}
 
 	/**
@@ -172,29 +172,17 @@ class Riskybuyer_Ajax {
 	 * Mark a client (from an order) as problematic.
 	 */
 	public function mark() {
-		check_ajax_referer( 'riskybuyer_ajax', 'nonce' );
-
-		$bl = Riskybuyer_Blacklist::instance();
-		if ( ! $bl->can_add() ) {
-			wp_send_json_error( array( 'message' => __( 'You do not have permission.', 'riskybuyer' ) ), 403 );
-		}
+		$this->guard_add();
 
 		$order_id = isset( $_POST['order_id'] ) ? absint( $_POST['order_id'] ) : 0;
 		$reason   = isset( $_POST['reason'] ) ? sanitize_text_field( wp_unslash( $_POST['reason'] ) ) : 'other';
 		$note     = isset( $_POST['note'] ) ? sanitize_textarea_field( wp_unslash( $_POST['note'] ) ) : '';
 
-		$name  = '';
-		$phone = '';
-		if ( $order_id && function_exists( 'wc_get_order' ) ) {
-			$order = wc_get_order( $order_id );
-			if ( $order ) {
-				$name  = trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() );
-				if ( '' === $name ) {
-					$name = trim( $order->get_shipping_first_name() . ' ' . $order->get_shipping_last_name() );
-				}
-				$phone = $order->get_billing_phone();
-			}
-		}
+		$order = $order_id ? wc_get_order( $order_id ) : null;
+
+		$customer = $order ? Riskybuyer_Orders::customer( $order ) : array( 'name' => '', 'phone' => '' );
+		$name     = $customer['name'];
+		$phone    = $customer['phone'];
 
 		// Allow explicit overrides (e.g. manual add).
 		if ( isset( $_POST['name'] ) && '' !== trim( sanitize_text_field( wp_unslash( $_POST['name'] ) ) ) ) {
@@ -204,7 +192,7 @@ class Riskybuyer_Ajax {
 			$phone = sanitize_text_field( wp_unslash( $_POST['phone'] ) );
 		}
 
-		$result = $bl->add_entry(
+		$result = Riskybuyer_Blacklist::instance()->add_entry(
 			array(
 				'name'   => $name,
 				'phone'  => $phone,

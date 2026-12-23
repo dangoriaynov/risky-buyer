@@ -32,18 +32,60 @@ class Riskybuyer_Local_Table_Provider implements Riskybuyer_Storage_Provider {
 	}
 
 	/**
-	 * Create/upgrade the table (activation hook).
+	 * Create/upgrade the tables (activation hook).
 	 */
 	public static function install() {
-		global $wpdb;
-		$table           = self::table();
-		$charset_collate = $wpdb->get_charset_collate();
-
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		self::take_over_probclient();
 
-		// Migrate from the previous "probclient" prefix (rename), preserving data.
+		self::create_table(
+			self::table(),
+			"
+			created_by BIGINT UNSIGNED NOT NULL DEFAULT 0,
+			created_by_name VARCHAR(191) NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL,
+			updated_by BIGINT UNSIGNED NOT NULL DEFAULT 0,"
+		);
+		self::create_table( self::cache_table() );
+
+		update_option( 'riskybuyer_db_version', RISKYBUYER_DB_VERSION );
+	}
+
+	/**
+	 * @param string $table       Table name.
+	 * @param string $own_columns Columns only this table has, each on a line of its own: dbDelta reads an empty line as a column.
+	 */
+	protected static function create_table( $table, $own_columns = '' ) {
+		global $wpdb;
+		dbDelta(
+			"CREATE TABLE {$table} (
+			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+			uuid CHAR(36) NOT NULL,
+			phone_norm VARCHAR(32) NOT NULL DEFAULT '',
+			phone_raw VARCHAR(64) NOT NULL DEFAULT '',
+			name_norm VARCHAR(191) NOT NULL DEFAULT '',
+			name_raw VARCHAR(191) NOT NULL DEFAULT '',
+			reason_code VARCHAR(32) NOT NULL DEFAULT 'other',
+			note TEXT NULL,
+			source_site VARCHAR(191) NOT NULL DEFAULT '',
+			status VARCHAR(16) NOT NULL DEFAULT 'active',{$own_columns}
+			updated_at DATETIME NULL,
+			PRIMARY KEY  (id),
+			UNIQUE KEY uuid (uuid),
+			KEY phone_norm (phone_norm),
+			KEY name_norm (name_norm),
+			KEY status (status)
+		) {$wpdb->get_charset_collate()};"
+		);
+	}
+
+	/**
+	 * Take over the tables and options of the plugin's former name, "probclient".
+	 */
+	protected static function take_over_probclient() {
+		global $wpdb;
 		$renames = array(
-			$wpdb->prefix . 'probclient_blacklist'    => $table,
+			$wpdb->prefix . 'probclient_blacklist'    => self::table(),
 			$wpdb->prefix . 'probclient_remote_cache' => self::cache_table(),
 		);
 		foreach ( $renames as $old => $new ) {
@@ -67,54 +109,6 @@ class Riskybuyer_Local_Table_Provider implements Riskybuyer_Storage_Provider {
 			delete_option( $oldk );
 		}
 		wp_clear_scheduled_hook( 'probclient_sync_event' );
-
-		$sql = "CREATE TABLE {$table} (
-			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-			uuid CHAR(36) NOT NULL,
-			phone_norm VARCHAR(32) NOT NULL DEFAULT '',
-			phone_raw VARCHAR(64) NOT NULL DEFAULT '',
-			name_norm VARCHAR(191) NOT NULL DEFAULT '',
-			name_raw VARCHAR(191) NOT NULL DEFAULT '',
-			reason_code VARCHAR(32) NOT NULL DEFAULT 'other',
-			note TEXT NULL,
-			source_site VARCHAR(191) NOT NULL DEFAULT '',
-			status VARCHAR(16) NOT NULL DEFAULT 'active',
-			created_by BIGINT UNSIGNED NOT NULL DEFAULT 0,
-			created_by_name VARCHAR(191) NOT NULL DEFAULT '',
-			created_at DATETIME NOT NULL,
-			updated_by BIGINT UNSIGNED NOT NULL DEFAULT 0,
-			updated_at DATETIME NULL,
-			PRIMARY KEY  (id),
-			UNIQUE KEY uuid (uuid),
-			KEY phone_norm (phone_norm),
-			KEY name_norm (name_norm),
-			KEY status (status)
-		) {$charset_collate};";
-
-		dbDelta( $sql );
-
-		$cache = self::cache_table();
-		$sql_cache = "CREATE TABLE {$cache} (
-			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-			uuid CHAR(36) NOT NULL,
-			phone_norm VARCHAR(32) NOT NULL DEFAULT '',
-			phone_raw VARCHAR(64) NOT NULL DEFAULT '',
-			name_norm VARCHAR(191) NOT NULL DEFAULT '',
-			name_raw VARCHAR(191) NOT NULL DEFAULT '',
-			reason_code VARCHAR(32) NOT NULL DEFAULT 'other',
-			note TEXT NULL,
-			source_site VARCHAR(191) NOT NULL DEFAULT '',
-			status VARCHAR(16) NOT NULL DEFAULT 'active',
-			updated_at DATETIME NULL,
-			PRIMARY KEY  (id),
-			UNIQUE KEY uuid (uuid),
-			KEY phone_norm (phone_norm),
-			KEY name_norm (name_norm),
-			KEY status (status)
-		) {$charset_collate};";
-		dbDelta( $sql_cache );
-
-		update_option( 'riskybuyer_db_version', RISKYBUYER_DB_VERSION );
 	}
 
 	/**
@@ -133,59 +127,11 @@ class Riskybuyer_Local_Table_Provider implements Riskybuyer_Storage_Provider {
 		global $wpdb;
 		$table = self::table();
 
-		$where  = array();
-		$args   = array();
 		$status = isset( $filters['status'] ) ? $filters['status'] : 'active';
-		if ( 'all' !== $status ) {
-			$where[] = 'status = %s';
-			$args[]  = $status;
-		}
-		if ( ! empty( $filters['reason'] ) ) {
-			$where[] = 'reason_code = %s';
-			$args[]  = $filters['reason'];
-		}
+		$where  = 'all' === $status ? '' : $wpdb->prepare( 'WHERE status = %s', $status );
 
-		// Text criteria (LIKE), combined by op: AND (default) or OR.
-		$textcond = array();
-		$textargs = array();
-		if ( ! empty( $filters['name'] ) ) {
-			$like       = '%' . $wpdb->esc_like( $filters['name'] ) . '%';
-			$textcond[] = 'name_raw LIKE %s';
-			$textargs[] = $like;
-		}
-		if ( ! empty( $filters['phone'] ) ) {
-			$like       = '%' . $wpdb->esc_like( $filters['phone'] ) . '%';
-			$digits     = preg_replace( '/\D+/', '', $filters['phone'] );
-			$likenum    = '%' . $wpdb->esc_like( $digits ) . '%';
-			$textcond[] = '( phone_raw LIKE %s OR phone_norm LIKE %s )';
-			$textargs[] = $like;
-			$textargs[] = $likenum;
-		}
-		if ( ! empty( $filters['search'] ) ) {
-			$like       = '%' . $wpdb->esc_like( $filters['search'] ) . '%';
-			$textcond[] = '( name_raw LIKE %s OR phone_raw LIKE %s OR note LIKE %s )';
-			$textargs[] = $like;
-			$textargs[] = $like;
-			$textargs[] = $like;
-		}
-		if ( $textcond ) {
-			$op      = ( isset( $filters['op'] ) && 'OR' === strtoupper( $filters['op'] ) ) ? ' OR ' : ' AND ';
-			$where[] = '( ' . implode( $op, $textcond ) . ' )';
-			foreach ( $textargs as $a ) {
-				$args[] = $a;
-			}
-		}
-
-		$sql = "SELECT * FROM {$table}";
-		if ( $where ) {
-			$sql .= ' WHERE ' . implode( ' AND ', $where );
-		}
-		$sql .= ' ORDER BY created_at DESC, id DESC LIMIT 5000';
-
-		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
-		$prepared = $args ? $wpdb->prepare( $sql, $args ) : $sql;
-		$rows     = $wpdb->get_results( $prepared, ARRAY_A );
-		// phpcs:enable
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
+		$rows = $wpdb->get_results( "SELECT * FROM {$table} {$where} ORDER BY created_at DESC, id DESC LIMIT 5000", ARRAY_A );
 		return $rows ? $rows : array();
 	}
 
