@@ -38,6 +38,9 @@ require_once RISKYBUYER_DIR . 'includes/class-riskybuyer-matcher.php';
 require_once RISKYBUYER_DIR . 'includes/class-riskybuyer-ajax.php';
 require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-orders-list.php';
 require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-order-metabox.php';
+require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-add-tab.php';
+require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-list-tab.php';
+require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-settings-tab.php';
 require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-admin-page.php';
 require_once RISKYBUYER_DIR . 'includes/class-riskybuyer-plugin.php';
 
