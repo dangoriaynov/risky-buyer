@@ -1,0 +1,27 @@
+# A throwaway shop for tests/integration: nothing here outlives the run.
+name: riskybuyer-tests
+services:
+  db:
+    image: mariadb:11
+    environment: { MARIADB_DATABASE: wp, MARIADB_USER: wp, MARIADB_PASSWORD: wp, MARIADB_RANDOM_ROOT_PASSWORD: '1' }
+    tmpfs: [ /var/lib/mysql ]
+    healthcheck:
+      test: [ CMD, healthcheck.sh, --connect, --innodb_initialized ]
+      interval: 1s
+      retries: 60
+  wp:
+    image: wordpress:php8.3-apache
+    depends_on: { db: { condition: service_healthy } }
+    entrypoint: [ bash, /plugin/tests/wp/inside.sh ]
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: wp
+      WORDPRESS_DB_NAME: wp
+      WORDPRESS_CONFIG_EXTRA: |
+        define( 'WP_HTTP_BLOCK_EXTERNAL', true );
+        define( 'DISABLE_WP_CRON', true );
+        define( 'WP_ENVIRONMENT_TYPE', 'local' );
+    volumes:
+      - ../..:/plugin:ro
+      - ./.cache/woocommerce:/woocommerce:ro

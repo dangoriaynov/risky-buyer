@@ -16,3 +16,4 @@ risky-buyer.zip
 .venv/
 __pycache__/
 *.pyc
+tests/wp/.cache/

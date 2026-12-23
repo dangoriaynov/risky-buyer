@@ -1,53 +1,67 @@
 <?php
 /**
- * Standalone tests for the pure normalization logic (no WordPress needed).
- * Run: php tests/test-normalize.php
+ * The pure normalization rules, without WordPress: php tests/test-normalize.php
  *
  * @package RiskyBuyer
  */
 
 define( 'ABSPATH', __DIR__ );
 
-// Minimal WordPress i18n shim so the class can be loaded standalone.
-if ( ! function_exists( '__' ) ) {
-	function __( $text, $domain = 'default' ) {
-		return $text;
-	}
+function __( $text ) {
+	return $text;
+}
+function apply_filters( $hook, $value ) {
+	return $value;
 }
 
 require __DIR__ . '/../includes/class-riskybuyer-blacklist.php';
 
-$failed = 0;
-$passed = 0;
+// function => [ input => expected ].
+$rules = array(
+	// One person writes a number in many ways: all of them are one key.
+	'normalize_phone' => array(
+		'0876362452'        => '876362452',
+		'+359 876 362 452'  => '876362452',
+		'(0876) 362-452'    => '876362452',
+		'00359876362452'    => '876362452',
+		'876362452'         => '876362452',
+		'12345'             => '',
+		''                  => '',
+	),
+	'canonical_phone' => array(
+		'0876 362 452'      => '+359876362452',
+		'00359876362452'    => '+359876362452',
+		'+359 876-362-452'  => '+359876362452',
+		'359876362452'      => '+359876362452',
+		'876362452'         => '+359876362452',
+		'+40 712 345 678'   => '+40712345678',
+		'0040712345678'     => '+40712345678',
+		' - '               => '',
+	),
+	'normalize_name'  => array(
+		'Наталия Артемиева' => 'наталия артемиева',
+		'  ИВАН  ИВАНОВ! '  => 'иван иванов',
+		'Tsvetan-Petrov'    => 'tsvetan petrov',
+		'Ab'                => '',
+		'   '               => '',
+	),
+	'valid_reason'    => array(
+		'fake'              => 'fake',
+		'whatever'          => 'other',
+	),
+);
 
-function check( $label, $got, $want ) {
-	global $failed, $passed;
-	if ( $got === $want ) {
-		++$passed;
-		echo "PASS  {$label}\n";
-	} else {
-		++$failed;
-		echo "FAIL  {$label}  got[" . var_export( $got, true ) . '] want[' . var_export( $want, true ) . "]\n";
+$run    = 0;
+$failed = 0;
+foreach ( $rules as $function => $cases ) {
+	foreach ( $cases as $input => $expected ) {
+		++$run;
+		$got = Riskybuyer_Blacklist::$function( (string) $input );
+		if ( $got !== $expected ) {
+			++$failed;
+			echo "FAIL $function(\"$input\"): expected \"$expected\", got \"$got\"\n";
+		}
 	}
 }
-
-// Phone: same person with different prefixes must collapse to the same key.
-check( 'phone 0-prefixed',   Riskybuyer_Blacklist::normalize_phone( '0876362452' ),        '876362452' );
-check( 'phone +359 spaced',  Riskybuyer_Blacklist::normalize_phone( '+359 876 362 452' ),  '876362452' );
-check( 'phone parens/dash',  Riskybuyer_Blacklist::normalize_phone( '(0876) 362-452' ),    '876362452' );
-check( 'phone too short',    Riskybuyer_Blacklist::normalize_phone( '12345' ),             '' );
-check( 'phone empty',        Riskybuyer_Blacklist::normalize_phone( '' ),                  '' );
-
-// Name: case/punctuation/whitespace insensitive (Cyrillic).
-check( 'name basic',         Riskybuyer_Blacklist::normalize_name( 'Наталия Артемиева' ),  'наталия артемиева' );
-check( 'name messy',         Riskybuyer_Blacklist::normalize_name( '  ИВАН  ИВАНОВ! ' ),   'иван иванов' );
-check( 'name latin',         Riskybuyer_Blacklist::normalize_name( 'Tsvetan Petrov' ),     'tsvetan petrov' );
-check( 'name too short',     Riskybuyer_Blacklist::normalize_name( 'Ab' ),                 '' );
-check( 'name empty',         Riskybuyer_Blacklist::normalize_name( '   ' ),                '' );
-
-// Reasons.
-check( 'reason valid',       Riskybuyer_Blacklist::valid_reason( 'fake' ),                 'fake' );
-check( 'reason invalid',     Riskybuyer_Blacklist::valid_reason( 'whatever' ),             'other' );
-
-echo "\n{$passed} passed, {$failed} failed\n";
-exit( $failed > 0 ? 1 : 0 );
+echo "unit: $run cases, $failed failed\n";
+exit( $failed ? 1 : 0 );

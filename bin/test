@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# bin/test                   everything
+# bin/test unit              the pure functions, without WordPress
+# bin/test server            the central API (pytest)
+# bin/test integration [x]   the plugin in a real WooCommerce, in Docker; x picks tests by name
+set -uo pipefail
+cd "$(dirname "$0")/.."
+WC_VERSION="${WC_VERSION:-10.4.3}"
+
+unit() { php tests/test-normalize.php; }
+
+server() { make -s -C server check; }
+
+integration() {
+  local cache=tests/wp/.cache compose=(docker compose -f tests/wp/compose.yml) status=0
+  if ! grep -qs "Version: $WC_VERSION$" "$cache/woocommerce/woocommerce.php"; then
+    rm -rf "$cache" && mkdir -p "$cache"
+    curl -fsSL -o "$cache/wc.zip" "https://github.com/woocommerce/woocommerce/releases/download/$WC_VERSION/woocommerce.zip" || return 1
+    unzip -q "$cache/wc.zip" -d "$cache" && rm "$cache/wc.zip"
+  fi
+  "${compose[@]}" run --rm --quiet-pull wp "$@" || status=1
+  "${compose[@]}" down -v >/dev/null 2>&1
+  return $status
+}
+
+case "${1:-all}" in
+  unit) unit ;;
+  server) server ;;
+  integration) shift; integration "$@" ;;
+  all) status=0; unit || status=1; server || status=1; integration || status=1; exit $status ;;
+  *) sed -n '2,5s/^# //p' "$0"; exit 2 ;;
+esac
