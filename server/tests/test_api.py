@@ -22,13 +22,13 @@ def api(tmp_path, monkeypatch):
     manage = importlib.import_module("app.manage")
     client = TestClient(main.app)
 
-    def key(scope="write", domain="shop.example"):
+    def key(scope="write", domain="shop.example", **options):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            manage.create_key(domain, scope)
+            manage.create_key(domain, scope, **options)
         return {"Authorization": "Bearer " + out.getvalue().splitlines()[1].strip()}
 
-    client.key, client.main = key, main
+    client.key, client.main, client.manage = key, main, manage
     return client
 
 
@@ -53,6 +53,40 @@ def test_the_list_is_read_only_with_a_key(api, query):
         r = api.get("/v1/entries" + query, headers=headers)
         assert r.status_code == code and "Ivan" not in r.text and "888" not in r.text
     assert len(api.get("/v1/entries" + query, headers=api.key("read")).json()["entries"]) == 1
+
+
+def test_a_revoked_key_stops_working_and_the_others_go_on(api, capsys):
+    leaked, good = api.key("write", "a.example"), api.key("write", "b.example")
+    api.get("/v1/whoami", headers=leaked)
+    assert api.manage.main(["list-keys"]) == 0
+    rows = [line.split("\t") for line in capsys.readouterr().out.splitlines()[1:]]
+    used = {site: last for _, site, _, _, _, last in rows}
+    assert used == {"a.example": api.main.now_iso()[:10], "b.example": "unknown"}
+    key_id = next(r[0] for r in rows if r[1] == "a.example")
+    assert api.manage.main(["revoke-key", key_id[:4]]) == 1  # too short to be sure
+    assert api.get("/v1/whoami", headers=leaked).status_code == 200
+    assert api.manage.main(["revoke-key", key_id]) == 0
+    assert api.get("/v1/whoami", headers=leaked).status_code == 403
+    assert api.post("/v1/entries", json={"entries": [ENTRY]}, headers=leaked).status_code == 403
+    assert api.get("/v1/whoami", headers=good).status_code == 200
+
+
+def test_a_key_can_have_a_last_day(api, monkeypatch):
+    short, endless = api.key("read", days=30), api.key("read")
+    assert api.get("/v1/entries", headers=short).status_code == 200
+    later = api.main.utc_text(api.main.datetime.timedelta(days=31))
+    monkeypatch.setattr(api.main, "now_iso", lambda: later)
+    assert api.get("/v1/entries", headers=short).status_code == 403
+    assert api.get("/v1/entries", headers=endless).status_code == 200
+
+
+def test_a_database_of_an_earlier_version_is_brought_up_to_date(api):
+    conn = api.main.db()
+    conn.executescript("""DROP TABLE api_keys;
+        CREATE TABLE api_keys (key_hash TEXT PRIMARY KEY, site_domain TEXT, scope TEXT DEFAULT 'read', created_at TEXT);""")
+    conn.close()
+    api.main.init_db()
+    assert api.get("/v1/whoami", headers=api.key()).status_code == 200
 
 
 def stored(api):
@@ -198,7 +232,7 @@ def test_the_unit_matches_the_layout_of_the_host():
 
 def test_appeals_are_printed_without_control_characters(api, capsys):
     api.post("/v1/appeal", json={"name": "A\x1b[2JB", "message": "line\r\nnext"})
-    importlib.import_module("app.manage").list_appeals()
+    api.manage.main(["appeals"])
     out = capsys.readouterr().out
     assert "\x1b" not in out and "\r" not in out and "A?[2JB" in out
 

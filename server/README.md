@@ -18,7 +18,7 @@ Lightweight **FastAPI** app with **SQLite**, served behind the homelab
 ## Layout
 ```
 app/main.py        FastAPI app, DB, auth, endpoints, static
-app/manage.py      CLI: create-key / list-keys
+app/manage.py      CLI: create-key / list-keys / revoke-key / appeals
 app/static/        index.html, terms.html, privacy.html
 deploy/risky-buyer.service  systemd unit (uvicorn on :8080)
 deploy/nginx-riskybuyer.conf nginx-proxy vhost template
@@ -39,11 +39,13 @@ lxc exec risky-buyer -- useradd --system --create-home --home-dir /opt/risky-buy
 # 5) on nginx-proxy: add deploy/nginx-riskybuyer.conf (set __APP_IP__), certbot --nginx
 ```
 
-## Create an API key
+## API keys
 ```bash
 cd /opt/risky-buyer/server
 /opt/risky-buyer/venv/bin/python -m app.manage create-key dobavki.club write
-/opt/risky-buyer/venv/bin/python -m app.manage create-key example.com read   # a store that only reads
+/opt/risky-buyer/venv/bin/python -m app.manage create-key example.com read --days 365   # reads only, for a year
+/opt/risky-buyer/venv/bin/python -m app.manage list-keys             # id, site, scope, expiry, last day used
+/opt/risky-buyer/venv/bin/python -m app.manage revoke-key <id>       # works at once
 ```
 
 ## DNS

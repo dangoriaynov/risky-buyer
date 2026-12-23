@@ -151,6 +151,15 @@ def erase_removed(conn: sqlite3.Connection) -> int:
                         {**ERASED, "now": now_iso()}).rowcount
 
 
+def add_columns(conn: sqlite3.Connection, table: str, columns: dict) -> list:
+    """Bring a table made by an earlier version up to date. Returns the columns that were missing."""
+    have = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+    missing = [name for name in columns if name not in have]
+    for name in missing:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {columns[name]}")
+    return missing
+
+
 def init_db() -> None:
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     conn = db()
@@ -186,6 +195,7 @@ def init_db() -> None:
         );
         """
     )
+    add_columns(conn, "api_keys", {"expires_at": "TEXT", "last_used_at": "TEXT"})
     erase_removed(conn)
     conn.commit()
     conn.close()
@@ -216,8 +226,12 @@ def valid_reason(r: Optional[str]) -> str:
     return r if r in _VALID_REASONS else "other"
 
 
+def utc_text(ahead: datetime.timedelta = datetime.timedelta()) -> str:
+    return (datetime.datetime.now(datetime.timezone.utc) + ahead).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def now_iso() -> str:
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return utc_text()
 
 
 init_db()  # down here because it uses now_iso()
@@ -230,8 +244,11 @@ def require_key(authorization: Optional[str]) -> sqlite3.Row:
     key_hash = hashlib.sha256(key.encode("utf-8")).hexdigest()
     with session() as conn:
         row = conn.execute("SELECT * FROM api_keys WHERE key_hash = ?", (key_hash,)).fetchone()
-    if not row:
-        raise HTTPException(status_code=403, detail="Invalid API key")
+        if not row or (row["expires_at"] and row["expires_at"] <= now_iso()):
+            raise HTTPException(status_code=403, detail="Invalid API key")
+        today = now_iso()[:10]
+        if row["last_used_at"] != today:  # the day is enough, and saves a write per request
+            conn.execute("UPDATE api_keys SET last_used_at = ? WHERE key_hash = ?", (today, key_hash))
     return row
 
 
