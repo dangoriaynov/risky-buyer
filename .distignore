@@ -7,6 +7,7 @@
 /server
 /docs
 /tests
+/bin
 /README.md
 /tests
 /.claude
