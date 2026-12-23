@@ -146,20 +146,23 @@ class Riskybuyer_Orders {
 	public static function by_phone( $phone_norm, $except, $limit ) {
 		global $wpdb;
 		$phone = self::bare_phone( self::hpos() ? 'a.phone' : 'p.meta_value' );
+		// A landline typed with 0 has no digit of the country code to end the LIKE with.
+		$local = '0' . substr( $phone_norm, 1 );
+		$local = Riskybuyer_Blacklist::normalize_phone( $local ) === $phone_norm ? $local : $phone_norm;
 
 		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
 		if ( self::hpos() ) {
 			$sql = "SELECT o.id FROM {$wpdb->prefix}wc_orders o
 				INNER JOIN {$wpdb->prefix}wc_order_addresses a ON a.order_id = o.id AND a.address_type = 'billing'
 				WHERE o.type = 'shop_order' AND o.status NOT IN (" . self::NOT_ORDERS . ")
-				AND o.id <> %d AND {$phone} LIKE %s ORDER BY o.id DESC LIMIT %d";
+				AND o.id <> %d AND ( {$phone} LIKE %s OR {$phone} = %s ) ORDER BY o.id DESC LIMIT %d";
 		} else {
 			$sql = "SELECT o.ID FROM {$wpdb->posts} o
 				INNER JOIN {$wpdb->postmeta} p ON p.post_id = o.ID AND p.meta_key = '_billing_phone'
 				WHERE o.post_type = 'shop_order' AND o.post_status NOT IN (" . self::NOT_ORDERS . ")
-				AND o.ID <> %d AND {$phone} LIKE %s ORDER BY o.ID DESC LIMIT %d";
+				AND o.ID <> %d AND ( {$phone} LIKE %s OR {$phone} = %s ) ORDER BY o.ID DESC LIMIT %d";
 		}
-		return array_map( 'absint', $wpdb->get_col( $wpdb->prepare( $sql, $except, '%' . $wpdb->esc_like( $phone_norm ), $limit ) ) );
+		return array_map( 'absint', $wpdb->get_col( $wpdb->prepare( $sql, $except, '%' . $wpdb->esc_like( $phone_norm ), $local, $limit ) ) );
 		// phpcs:enable
 	}
 

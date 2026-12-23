@@ -92,7 +92,8 @@ class Riskybuyer_Blacklist {
 		if ( strlen( $digits ) < 9 ) {
 			return '';
 		}
-		return substr( $digits, -9 );
+		// Through the canonical form: a landline is 8 digits, so its last 9 depend on how it was typed.
+		return substr( ltrim( self::canonical_phone( $s ), '+' ), -9 );
 	}
 
 	/**
