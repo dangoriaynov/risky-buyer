@@ -41,14 +41,6 @@ class Riskybuyer_Local_Table_Provider implements Riskybuyer_Storage_Provider {
 
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
-		// One-time cleanup of the pre-rename table/option (held only disposable test data).
-		$old_table = $wpdb->prefix . 'pc_blacklist';
-		if ( $old_table !== $table ) {
-			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
-			$wpdb->query( "DROP TABLE IF EXISTS {$old_table}" );
-		}
-		delete_option( 'pc_db_version' );
-
 		// Migrate from the previous "probclient" prefix (rename), preserving data.
 		$renames = array(
 			$wpdb->prefix . 'probclient_blacklist'    => $table,
