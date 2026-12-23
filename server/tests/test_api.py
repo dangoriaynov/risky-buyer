@@ -262,10 +262,38 @@ def test_the_appeal_form_runs_out_per_visitor(api):
     assert api.post("/v1/appeal", json={"message": "x", "website": "spam"}).status_code == 200
 
 
-def test_the_appeal_form_runs_out_for_everyone_together(api, monkeypatch):
+def test_an_empty_appeal_spends_nothing(api):
+    codes = [api.post("/v1/appeal", json={"message": " "}).status_code for _ in range(api.main.APPEALS_PER_IP[0] + 1)]
+    assert set(codes) == {400}
+    assert api.post("/v1/appeal", json={"message": "please remove me"}).status_code == 200
+
+
+def test_many_appeals_from_others_do_not_close_the_form(api, monkeypatch, capsys):
     monkeypatch.setattr(api.main, "APPEALS_TOTAL", (2, 86400))
     monkeypatch.setattr(api.main, "APPEALS_PER_IP", (100, 3600))
-    assert [api.post("/v1/appeal", json={"message": "m"}).status_code for _ in range(3)] == [200, 200, 429]
+    monkeypatch.setattr(api.main, "APPEALS_HELD_MAX", 2)
+    assert [api.post("/v1/appeal", json={"message": f"m{n}"}).status_code for n in range(5)] == [200] * 4 + [429]
+    api.manage.main(["appeals"])
+    printed = capsys.readouterr().out.splitlines()
+    assert ["[new]" in line for line in printed] == [True, True, False, False]
+
+
+@pytest.mark.parametrize("one, other, same", [
+    ("198.51.100.1", "198.51.100.2", False),
+    ("2001:db8:1:1::1", "2001:db8:1:1::2", True),
+    ("2001:db8:1:1::1", "2001:db8:1:2::1", False),
+])
+def test_who_counts_as_one_visitor(api, one, other, same):
+    def appeals(address, count):
+        client = TestClient(api.main.app, client=(address, 50000))
+        return [client.post("/v1/appeal", json={"message": "m"}).status_code for _ in range(count)][-1]
+    assert appeals(one, api.main.APPEALS_PER_IP[0]) == 200
+    assert appeals(other, 1) == (429 if same else 200)
+
+
+def test_the_proxy_names_the_visitor_behind_cloudflare():
+    vhost = (Path(__file__).resolve().parent.parent / "deploy" / "nginx-riskybuyer.conf").read_text()
+    assert "real_ip_header CF-Connecting-IP;" in vhost and "set_real_ip_from 0.0.0.0/0" not in vhost
 
 
 @pytest.mark.parametrize("path", ["/", "/terms", "/v1/entries", "/healthz", "/missing"])

@@ -16,6 +16,7 @@ import os
 import re
 import sqlite3
 import hashlib
+import ipaddress
 import secrets
 import datetime
 import threading
@@ -39,9 +40,11 @@ MAX_BODY_BYTES = 1024 * 1024
 PAGE = 1000
 PAGE_WITHOUT_CURSOR = 10000  # stores with an older plugin ask by time
 
-# The appeal form is open to anyone: a few per visitor, and a ceiling for everyone together.
+# The appeal form is open to anyone: a few per visitor. When all visitors together send more than
+# APPEALS_TOTAL, the rest is kept aside as 'held', so a flood neither closes the form nor buries the real ones.
 APPEALS_PER_IP = (5, 3600)
 APPEALS_TOTAL = (200, 86400)
+APPEALS_HELD_MAX = 5000
 
 
 def _inline_script_hashes() -> str:
@@ -109,6 +112,16 @@ def allow(key: str, limit: int, window: float, now: Optional[float] = None) -> b
             return False
         q.append(now)
         return True
+
+
+def visitor(request: Request) -> str:
+    """Who is asking: the address, or the /64 network, which is what one IPv6 subscriber gets."""
+    host = request.client.host if request.client else "unknown"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    return str(ipaddress.ip_network((address, 64), strict=False)) if address.version == 6 else host
 
 
 # --------------------------------------------------------------------------- #
@@ -398,18 +411,21 @@ def submit_appeal(payload: AppealIn, request: Request):
     """Removal / wrongly-listed request. Honeypot-protected, open (no key)."""
     if ( payload.website or "" ).strip():
         return {"ok": True}  # bot filled the honeypot — silently drop
-    ip = request.client.host if request.client else "unknown"
-    if not (allow("appeal:" + ip, *APPEALS_PER_IP) and allow("appeal:*", *APPEALS_TOTAL)):
-        raise HTTPException(status_code=429, detail="Too many requests, please try again later")
     name    = ( payload.name or "" ).strip()[:191]
     phone   = ( payload.phone or "" ).strip()[:64]
     message = ( payload.message or "" ).strip()[:2000]
     if "" == name and "" == phone and "" == message:
         raise HTTPException(status_code=400, detail="Empty appeal")
+    too_many = HTTPException(status_code=429, detail="Too many requests, please try again later")
+    if not allow("appeal:" + visitor(request), *APPEALS_PER_IP):
+        raise too_many
+    status = "new" if allow("appeal:*", *APPEALS_TOTAL) else "held"
     with session() as conn:
+        if status == "held" and conn.execute("SELECT COUNT(*) FROM appeals WHERE status = 'held'").fetchone()[0] >= APPEALS_HELD_MAX:
+            raise too_many
         conn.execute(
-            "INSERT INTO appeals (name, phone, message, status, created_at) VALUES (?, ?, ?, 'new', ?)",
-            (name, phone, message, now_iso()),
+            "INSERT INTO appeals (name, phone, message, status, created_at) VALUES (?, ?, ?, ?, ?)",
+            (name, phone, message, status, now_iso()),
         )
     return {"ok": True}
 
