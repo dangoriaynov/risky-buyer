@@ -1,0 +1,114 @@
+<?php
+// The shared list: opt-in, readable while the server is down, and only the shop's own entries are sent.
+
+function sync_on( $key = 'secret' ) {
+	Riskybuyer_Settings::update( array( 'sync_enabled' => 1, 'server_url' => 'https://list.test/v1/', 'api_key' => $key ) );
+}
+
+function serve( $code, $body ) {
+	Shop_Tests::$server = function () use ( $code, $body ) {
+		return array( $code, $body );
+	};
+}
+
+/** The server holds one person, as another shop reported them. */
+function shared( array $changes = array() ) {
+	return array_merge( array( 'uuid' => '11111111-2222-3333-4444-555555555555', 'phone_raw' => '+359 888 123 456', 'name_raw' => 'Иван Петров', 'reason_code' => 'uncollected', 'note' => 'n', 'source_site' => 'other.test', 'status' => 'active', 'updated_at' => '2030-01-02 03:04:05' ), $changes );
+}
+
+function pull() {
+	$ok = Riskybuyer_Remote_Sync::instance()->pull();
+	forget_index();
+	return $ok;
+}
+
+it( 'a shop that did not opt in contacts nobody', function () {
+	same( 0, Riskybuyer_Settings::defaults()['sync_enabled'], 'default' );
+	flag( '0888123456', '' );
+	same( false, pull(), 'pull' );
+	same( true, is_wp_error( Riskybuyer_Remote_Sync::instance()->push_all() ), 'push' );
+	same( array(), Shop_Tests::$sent, 'requests' );
+} );
+
+it( 'people other shops reported mark the orders here', function () {
+	sync_on();
+	$order = order( '0888123456', 'Someone' );
+	serve( 200, array( 'entries' => array( shared() ), 'now' => '2030-01-02T04:00:00Z' ) );
+	same( true, pull(), 'pull' );
+	same( array( $order->get_id() => 'uncollected' ), marked(), 'marked orders' );
+	same( 'Bearer secret', Shop_Tests::$sent[0]['args']['headers']['Authorization'], 'key' );
+	same( 'https://list.test/v1/entries', Shop_Tests::$sent[0]['url'], 'first request' );
+
+	pull();
+	same( 'https://list.test/v1/entries?since=2030-01-02T04%3A00%3A00Z', Shop_Tests::$sent[1]['url'], 'second request asks only for what is new' );
+	same( array( 1, 0 ), array( Riskybuyer_Settings::state()['cached'], Riskybuyer_Settings::state()['last_added'] ), 'cached, added the second time' );
+} );
+
+it( 'a person removed from the shared list is no longer marked', function () {
+	sync_on();
+	order( '0888123456', 'Иван Петров' );
+	serve( 200, array( 'entries' => array( shared() ) ) );
+	pull();
+	serve( 200, array( 'entries' => array( shared( array( 'status' => 'removed' ) ) ) ) );
+	pull();
+	same( array(), marked(), 'marked orders' );
+	same( 0, Riskybuyer_Settings::state()['cached'], 'cached' );
+} );
+
+$troubles = array(
+	'is down'          => array( null, 'server is down' ),
+	'fails'            => array( array( 500, '' ), 'HTTP 500' ),
+	'refuses the key'  => array( array( 403, '' ), 'valid API key' ),
+);
+foreach ( $troubles as $case => list( $answer, $message ) ) {
+	it( "while the server $case the last copy keeps working", function () use ( $answer, $message ) {
+		sync_on();
+		$order = order( '0888123456', '' );
+		serve( 200, array( 'entries' => array( shared() ), 'now' => 'T1' ) );
+		pull();
+		$answer ? serve( $answer[0], $answer[1] ) : Shop_Tests::$server = null;
+		same( false, pull(), 'pull' );
+		same( array( $order->get_id() ), array_keys( marked() ), 'marked orders' );
+		contains( $message, Riskybuyer_Settings::state()['last_error'], 'error shown to the owner' );
+		same( 'T1', Riskybuyer_Settings::state()['last_since'], 'where the next pull starts' );
+	} );
+}
+
+it( 'only the active entries of this shop are sent', function () {
+	sync_on();
+	serve( 200, array( 'entries' => array( shared() ) ) );
+	pull();
+	$gone = flag( '0877111222', 'Gone' );
+	Riskybuyer_Blacklist::instance()->delete_entry( $gone['uuid'] );
+	$own = flag( '0888999888', 'Мария Колева', 'abusive', 'note' );
+
+	same( 1, Riskybuyer_Remote_Sync::instance()->push_all(), 'sent' );
+	$body = json_decode( end( Shop_Tests::$sent )['args']['body'], true );
+	same(
+		array( array( 'uuid' => $own['uuid'], 'phone' => '+359888999888', 'name' => 'Мария Колева', 'reason' => 'abusive', 'note' => 'note', 'source_site' => 'shop.test', 'status' => 'active', 'updated_at' => $own['created_at'] ) ),
+		$body['entries'],
+		'entries'
+	);
+	serve( 422, array( 'detail' => 'too many' ) );
+	same( true, is_wp_error( Riskybuyer_Remote_Sync::instance()->push_all() ), 'a refused push is an error' );
+	sync_on( '' );
+	$before = count( Shop_Tests::$sent );
+	same( true, is_wp_error( Riskybuyer_Remote_Sync::instance()->push_all() ), 'without a key' );
+	same( $before, count( Shop_Tests::$sent ), 'requests without a key' );
+} );
+
+foreach ( array( 200 => array( true, null ), 401 => array( false, 'invalid' ), 403 => array( false, 'invalid' ), 500 => array( false, 'unreachable' ) ) as $code => $expected ) {
+	it( "checking a key: the server says $code", function () use ( $code, $expected ) {
+		serve( $code, array( 'scope' => 'write', 'site_domain' => 'shop.test' ) );
+		$answer = ajax( 'validate_key', array( 'server_url' => 'https://list.test/v1/', 'api_key' => ' typed ' ) )['data'];
+		same( $expected, array( $answer['valid'], $answer['reason'] ?? null ), 'valid, reason' );
+		same( array( 'https://list.test/v1/whoami', 'Bearer typed' ), array( Shop_Tests::$sent[0]['url'], Shop_Tests::$sent[0]['args']['headers']['Authorization'] ), 'request' );
+	} );
+}
+
+it( 'the list is refreshed nightly while sync is on', function () {
+	ajax( 'save_settings', array( 'sync_enabled' => 1, 'server_url' => 'https://list.test/v1', 'api_key' => 'k' ) );
+	same( '03:00', wp_date( 'H:i', wp_next_scheduled( Riskybuyer_Remote_Sync::CRON ) ), 'time in the shop' );
+	ajax( 'save_settings', array( 'server_url' => 'https://list.test/v1', 'api_key' => 'k' ) );
+	same( false, wp_next_scheduled( Riskybuyer_Remote_Sync::CRON ), 'schedule after switching off' );
+} );

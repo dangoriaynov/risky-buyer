@@ -72,6 +72,15 @@ docs/PLAN.md, docs/CENTRAL-SYNC-PLAN.md      Plans & specs
 Requires WooCommerce. Works with HPOS (the new `wc-orders` screen) and the
 legacy orders screen.
 
+## Tests
+
+`bin/test` runs everything; CI runs it on every pull request.
+
+- `bin/test unit`: the normalization rules, plain PHP.
+- `bin/test server`: the central API, pytest.
+- `bin/test integration [name]`: the plugin in a throwaway WooCommerce (Docker), once per order
+  storage. Each test in `tests/integration/` starts from a clean shop and never reaches the network.
+
 ## Build & deploy
 
 - **Build the distributable zip** (`riskybuyer.zip`, gitignored) from a clean
