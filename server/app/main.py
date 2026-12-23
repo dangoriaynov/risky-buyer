@@ -1,9 +1,12 @@
 """
 riskybuyer.com — central shared blacklist API.
 
-Open read (GET), authenticated write (POST/DELETE) gated by an API key whose
-scope is 'write'. The server stamps each entry with the key's site_domain, so a
-client cannot forge ownership; updates/deletes only affect the owner's entries.
+Every call to the list needs an API key: any scope reads (GET), only 'write'
+changes it (POST/DELETE). The server stamps each entry with the key's site_domain,
+so a client cannot forge ownership; updates/deletes only affect the owner's entries.
+
+A removed entry keeps its id and status, so stores stop matching it, and loses
+everything about the person.
 
 Static site (landing, Terms, Privacy, tab icons) is served from app/static.
 """
@@ -26,10 +29,6 @@ from pydantic import BaseModel, Field
 
 DB_PATH = os.environ.get("RB_DB", "/var/lib/riskybuyer/riskybuyer.db")
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
-
-# The list holds names and phone numbers. "1" makes GET /v1/entries ask for a valid key (any scope);
-# the plugin already sends its key on reads when it has one.
-READ_NEEDS_KEY = os.environ.get("RB_READ_NEEDS_KEY", "") == "1"
 
 # Largest honest request: one push of MAX_ENTRIES entries with every field full.
 MAX_ENTRIES = 500
@@ -114,7 +113,30 @@ def allow(key: str, limit: int, window: float, now: Optional[float] = None) -> b
 def db() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA secure_delete = ON")  # erased names and phones must not linger in the file
     return conn
+
+
+# What a removed entry holds instead of the person's data.
+ERASED = {"phone_norm": "", "phone_raw": "", "name_norm": "", "name_raw": "", "reason": "other", "note": ""}
+_ERASE_SQL = ("UPDATE entries SET status = 'removed', updated_at = :now, "
+              + ", ".join(f"{column} = :{column}" for column in ERASED))
+
+
+def erase_entry(conn: sqlite3.Connection, uuid: str, domain: str) -> int:
+    """Remove the owner's entry, keeping only its id. Returns the number of entries changed."""
+    return conn.execute(_ERASE_SQL + " WHERE uuid = :uuid AND source_site = :domain",
+                        {**ERASED, "now": now_iso(), "uuid": uuid, "domain": domain}).rowcount
+
+
+def erase_removed(conn: sqlite3.Connection) -> int:
+    """Erase entries that were removed but still hold data (removed before erasing existed, or by hand).
+
+    Their updated_at moves too, so stores that already copied the data receive the empty version.
+    """
+    holds_data = " OR ".join(f"{column} <> :{column}" for column in ERASED)
+    return conn.execute(_ERASE_SQL + f" WHERE status = 'removed' AND ({holds_data})",
+                        {**ERASED, "now": now_iso()}).rowcount
 
 
 def init_db() -> None:
@@ -152,11 +174,9 @@ def init_db() -> None:
         );
         """
     )
+    erase_removed(conn)
     conn.commit()
     conn.close()
-
-
-init_db()
 
 
 # --------------------------------------------------------------------------- #
@@ -186,6 +206,9 @@ def valid_reason(r: Optional[str]) -> str:
 
 def now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+init_db()  # down here because it uses now_iso()
 
 
 def require_key(authorization: Optional[str]) -> sqlite3.Row:
@@ -250,8 +273,7 @@ def whoami(authorization: Optional[str] = Header(default=None)):
 
 @app.get("/v1/entries")
 def list_entries(since: Optional[str] = None, authorization: Optional[str] = Header(default=None)):
-    if READ_NEEDS_KEY:
-        require_key(authorization)
+    require_key(authorization)
     if since is not None and len(since) > 32:
         raise HTTPException(status_code=400, detail="Bad since")
     conn = db()
@@ -269,7 +291,8 @@ def list_entries(since: Optional[str] = None, authorization: Optional[str] = Hea
             "ORDER BY updated_at DESC LIMIT 10000"
         ).fetchall()
     conn.close()
-    return {"entries": [dict(r) for r in rows], "now": now_iso()}
+    entries = [dict(r) if r["status"] == "active" else {**dict(r), **ERASED} for r in rows]
+    return {"entries": entries, "now": now_iso()}
 
 
 @app.post("/v1/entries")
@@ -282,6 +305,9 @@ def upsert_entries(payload: EntriesIn, authorization: Optional[str] = Header(def
         uuid = (e.uuid or "").strip() or secrets.token_hex(16)
         if not _UUID_RE.match(uuid):
             continue
+        if e.status == "removed":
+            upserted += erase_entry(conn, uuid, domain)
+            continue
         row = {
             "uuid": uuid,
             "phone_norm": norm_phone(e.phone),
@@ -291,7 +317,7 @@ def upsert_entries(payload: EntriesIn, authorization: Optional[str] = Header(def
             "reason": valid_reason(e.reason),
             "note": (e.note or "")[:1000],
             "source_site": domain,
-            "status": e.status if e.status in ("active", "removed") else "active",
+            "status": "active",
             "updated_at": now_iso(),
         }
         if not row["phone_norm"] and not row["name_norm"]:
@@ -345,11 +371,7 @@ def submit_appeal(payload: AppealIn, request: Request):
 def delete_entry(uuid: str, authorization: Optional[str] = Header(default=None)):
     key = require_write(authorization)
     conn = db()
-    conn.execute(
-        "UPDATE entries SET status = 'removed', updated_at = ? "
-        "WHERE uuid = ? AND source_site = ?",
-        (now_iso(), uuid, key["site_domain"]),
-    )
+    erase_entry(conn, uuid, key["site_domain"])
     conn.commit()
     conn.close()
     return {"ok": True}

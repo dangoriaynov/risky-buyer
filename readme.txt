@@ -92,8 +92,8 @@ Settings.
 When sync is enabled:
 
 * The plugin periodically requests the shared list (GET) to extend your local
-  checks. Reading the list is open.
-* If you have a write API key, the plugin sends your own entries to the service
+  checks. Reading the list requires an API key.
+* If your API key allows writing, the plugin sends your own entries to the service
   to be shared: phone, name, reason, note, and your site's domain.
 
 The service is provided by the plugin author. Terms of Use:

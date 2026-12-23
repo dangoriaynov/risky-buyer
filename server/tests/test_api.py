@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 def api(tmp_path, monkeypatch):
     """A fresh app on its own database; api.key(scope) mints a key the way the CLI does."""
     monkeypatch.setenv("RB_DB", str(tmp_path / "rb.db"))
-    monkeypatch.delenv("RB_READ_NEEDS_KEY", raising=False)
     for name in ("app.main", "app.manage"):
         sys.modules.pop(name, None)
     main = importlib.import_module("app.main")
@@ -43,17 +42,72 @@ def test_only_a_write_key_adds_entries_and_only_the_owner_changes_them(api):
     assert api.post("/v1/entries", json={"entries": [ENTRY]}, headers=owner).json()["upserted"] == 1
     api.post("/v1/entries", json={"entries": [dict(ENTRY, name="Someone Else")]}, headers=other)
     api.delete("/v1/entries/" + ENTRY["uuid"], headers=other)
-    listed = api.get("/v1/entries").json()["entries"]
+    listed = api.get("/v1/entries", headers=other).json()["entries"]
     assert [(e["name_raw"], e["source_site"], e["status"]) for e in listed] == [("Ivan Ivanov", "a.example", "active")]
 
 
-def test_reading_the_list_can_be_made_to_need_a_key(api, monkeypatch):
+@pytest.mark.parametrize("query", ["", "?since=2000-01-01"])
+def test_the_list_is_read_only_with_a_key(api, query):
     api.post("/v1/entries", json={"entries": [ENTRY]}, headers=api.key())
-    assert api.get("/v1/entries").status_code == 200
-    monkeypatch.setattr(api.main, "READ_NEEDS_KEY", True)
-    assert api.get("/v1/entries").status_code == 401
-    assert api.get("/v1/entries", headers={"Authorization": "Bearer wrong"}).status_code == 403
-    assert len(api.get("/v1/entries", headers=api.key("read")).json()["entries"]) == 1
+    for headers, code in (({}, 401), ({"Authorization": "Bearer wrong"}, 403)):
+        r = api.get("/v1/entries" + query, headers=headers)
+        assert r.status_code == code and "Ivan" not in r.text and "888" not in r.text
+    assert len(api.get("/v1/entries" + query, headers=api.key("read")).json()["entries"]) == 1
+
+
+def stored(api):
+    conn = api.main.db()
+    rows = [dict(r) for r in conn.execute("SELECT * FROM entries")]
+    conn.close()
+    return rows
+
+
+def assert_erased(row):
+    assert row["uuid"] == ENTRY["uuid"] and row["status"] == "removed" and row["updated_at"]
+    assert {k: row[k] for k in PERSONAL} == dict.fromkeys(PERSONAL, "")
+
+
+PERSONAL = ("phone_norm", "phone_raw", "name_norm", "name_raw", "note")
+
+
+@pytest.mark.parametrize("how", ["delete", "push"])
+def test_removing_an_entry_erases_the_person(api, how):
+    owner = api.key()
+    api.post("/v1/entries", json={"entries": [dict(ENTRY, note="did not collect")]}, headers=owner)
+    if how == "delete":
+        api.delete("/v1/entries/" + ENTRY["uuid"], headers=owner)
+    else:
+        api.post("/v1/entries", json={"entries": [dict(ENTRY, status="removed")]}, headers=owner)
+    assert_erased(stored(api)[0])
+    assert api.get("/v1/entries", headers=owner).json()["entries"] == []
+    # stores still learn that it is gone
+    assert_erased(api.get("/v1/entries?since=2000-01-01", headers=owner).json()["entries"][0])
+    assert b"Ivan" not in Path(api.main.DB_PATH).read_bytes()
+
+
+def test_only_the_owner_erases_through_a_push(api):
+    api.post("/v1/entries", json={"entries": [ENTRY]}, headers=api.key("write", "a.example"))
+    r = api.post("/v1/entries", json={"entries": [dict(ENTRY, status="removed")]}, headers=api.key("write", "b.example"))
+    assert r.json()["upserted"] == 0 and stored(api)[0]["name_raw"] == ENTRY["name"]
+
+
+def test_entries_removed_before_erasing_existed_are_cleaned_at_start(api):
+    owner = api.key()
+    api.post("/v1/entries", json={"entries": [ENTRY, dict(ENTRY, uuid="active-one")]}, headers=owner)
+    conn = api.main.db()
+    conn.execute("UPDATE entries SET status = 'removed', updated_at = '2001-01-01 00:00:00' WHERE uuid = ?", (ENTRY["uuid"],))
+    conn.commit()
+    conn.close()
+    # not served even before the restart
+    assert_erased(api.get("/v1/entries?since=2000-01-01", headers=owner).json()["entries"][0])
+    api.main.init_db()
+    gone, kept = sorted(stored(api), key=lambda r: r["status"], reverse=True)
+    assert_erased(gone)
+    assert gone["updated_at"] > "2001-01-01 00:00:00"  # so stores that copied it get the empty version
+    assert kept["name_raw"] == ENTRY["name"]
+    before = stored(api)
+    api.main.init_db()
+    assert stored(api) == before
 
 
 @pytest.mark.parametrize("uuid", [
@@ -64,7 +118,7 @@ def test_reading_the_list_can_be_made_to_need_a_key(api, monkeypatch):
 ])
 def test_an_entry_with_a_made_up_id_is_not_stored(api, uuid):
     r = api.post("/v1/entries", json={"entries": [dict(ENTRY, uuid=uuid)]}, headers=api.key())
-    assert r.json()["upserted"] == 0 and api.get("/v1/entries").json()["entries"] == []
+    assert r.json()["upserted"] == 0 and stored(api) == []
 
 
 def test_one_push_is_bounded(api):
