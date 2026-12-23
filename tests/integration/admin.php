@@ -29,6 +29,17 @@ it( 'removing the flag unmarks the orders', function () {
 	same( array(), marked(), 'marked after' );
 } );
 
+it( 'removing an entry erases the person and leaves nothing to edit', function () {
+	$uuid = ajax( 'mark', array( 'phone' => '0888123456', 'name' => 'Иван Петров', 'reason' => 'fake', 'note' => 'n' ) )['data']['uuid'];
+	$list = Riskybuyer_Blacklist::instance();
+	same( 'removed', $list->delete_entry( $uuid ), 'answer' );
+	$kept = $list->provider()->get( $uuid );
+	same( array( 'removed', '', '', '', '', '', 'other' ), array( $kept['status'], $kept['phone_raw'], $kept['phone_norm'], $kept['name_raw'], $kept['name_norm'], $kept['note'], $kept['reason_code'] ), 'what is kept' );
+	same( null, $list->get( $uuid ), 'entry of the list' );
+	$edit = $list->update_entry( $uuid, array( 'name' => 'Иван Петров' ) );
+	same( 'riskybuyer_not_found', is_wp_error( $edit ) ? $edit->get_error_code() : $edit, 'edit' );
+} );
+
 $rights = array(
 	// action             => who may.
 	'mark'             => array( 'administrator', 'shop_manager' ),

@@ -11,6 +11,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class Riskybuyer_Local_Table_Provider implements Riskybuyer_Storage_Provider {
 
+	/** What a removed entry holds instead of the person's data. */
+	const ERASED = array(
+		'phone_norm'  => '',
+		'phone_raw'   => '',
+		'name_norm'   => '',
+		'name_raw'    => '',
+		'reason_code' => 'other',
+		'note'        => '',
+	);
+
 	/**
 	 * Fully-qualified table name.
 	 *
@@ -47,8 +57,15 @@ class Riskybuyer_Local_Table_Provider implements Riskybuyer_Storage_Provider {
 			updated_by BIGINT UNSIGNED NOT NULL DEFAULT 0,"
 		);
 		self::create_table( self::cache_table() );
+		self::erase_removed();
 
 		update_option( 'riskybuyer_db_version', RISKYBUYER_DB_VERSION );
+	}
+
+	/** Entries removed before removal erased the person. */
+	protected static function erase_removed() {
+		global $wpdb;
+		$wpdb->update( self::table(), self::ERASED, array( 'status' => 'removed' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 
 	/**
@@ -183,7 +200,7 @@ class Riskybuyer_Local_Table_Provider implements Riskybuyer_Storage_Provider {
 	public function delete( $uuid ) {
 		return $this->update(
 			$uuid,
-			array(
+			self::ERASED + array(
 				'status'     => 'removed',
 				'updated_at' => current_time( 'mysql' ),
 				'updated_by' => get_current_user_id(),

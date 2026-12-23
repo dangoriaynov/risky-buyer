@@ -211,7 +211,7 @@ it( "another shop's entry can be switched off here without touching the shared l
 	pull();
 	same( array(), marked(), 'marked after the next pull' );
 	same( array(), asked_to_remove(), 'asked to remove' );
-	$kept = Riskybuyer_Blacklist::instance()->get( shared()['uuid'] );
+	$kept = Riskybuyer_Blacklist::instance()->provider()->get( shared()['uuid'] );
 	same( array( '', '' ), array( $kept['phone_raw'], $kept['name_raw'] ), 'what is kept about the person' );
 } );
 

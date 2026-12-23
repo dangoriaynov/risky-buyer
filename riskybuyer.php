@@ -23,7 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'RISKYBUYER_VERSION', '1.0.3' );
-define( 'RISKYBUYER_DB_VERSION', '2' );
+define( 'RISKYBUYER_DB_VERSION', '3' );
 define( 'RISKYBUYER_FILE', __FILE__ );
 define( 'RISKYBUYER_DIR', plugin_dir_path( __FILE__ ) );
 define( 'RISKYBUYER_URL', plugin_dir_url( __FILE__ ) );

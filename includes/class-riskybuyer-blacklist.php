@@ -242,7 +242,7 @@ class Riskybuyer_Blacklist {
 		if ( empty( $allowed ) ) {
 			return false;
 		}
-		$entry = $this->provider->get( $uuid );
+		$entry = $this->get( $uuid );
 		if ( ! $entry ) {
 			return new WP_Error( 'riskybuyer_not_found', __( 'This entry is no longer in the list. Reload the page.', 'riskybuyer' ) );
 		}
@@ -309,8 +309,10 @@ class Riskybuyer_Blacklist {
 		return $this->provider->all( $filters );
 	}
 
+	/** An entry of the list; a removed one is not in it. */
 	public function get( $uuid ) {
-		return $this->provider->get( $uuid );
+		$entry = $this->provider->get( $uuid );
+		return $entry && 'active' === $entry['status'] ? $entry : null;
 	}
 
 	/* --------------------------------------------------------------------- */
