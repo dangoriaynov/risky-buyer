@@ -45,6 +45,7 @@ riskybuyer.php                               Bootstrap, constants, activation ho
 includes/
   class-riskybuyer-plugin.php                Wiring + shared admin assets
   class-riskybuyer-blacklist.php             Service: normalize, perms, CRUD, matching, reasons
+  class-riskybuyer-orders.php                Order queries for both storages (HPOS, posts)
   class-riskybuyer-matcher.php               Match current-view orders -> map
   class-riskybuyer-ajax.php                  AJAX: mark / unmark, settings, sync, search
   class-riskybuyer-settings.php              Settings storage
@@ -55,7 +56,8 @@ includes/
   admin/
     class-riskybuyer-orders-list.php         Orders list flagging
     class-riskybuyer-order-metabox.php       Order edit panel + mark form
-    class-riskybuyer-admin-page.php          Management page (List / Add / Settings)
+    class-riskybuyer-admin-page.php          Management page: menu, tabs, form actions
+    class-riskybuyer-{list,add,settings}-tab.php   What each tab shows
 assets/admin.css, assets/admin.js
 languages/                                   .pot + bg_BG .po/.mo
 server/                                      Central FastAPI service (separate deploy)

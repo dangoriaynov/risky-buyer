@@ -35,17 +35,17 @@ class Riskybuyer_Plugin {
 		}
 	}
 
+	public function load_textdomain() {
+		// Loaded for the bundled bg_BG translation on self-hosted installs.
+		load_plugin_textdomain( 'riskybuyer', false, dirname( plugin_basename( RISKYBUYER_FILE ) ) . '/languages' ); // phpcs:ignore PluginCheck.CodeAnalysis.DiscouragedFunctions.load_plugin_textdomainFound
+	}
+
 	/**
 	 * Screens where our admin CSS/JS is needed.
 	 *
 	 * @param object|null $screen Current screen.
 	 * @return bool
 	 */
-	public function load_textdomain() {
-		// Loaded for the bundled bg_BG translation on self-hosted installs.
-		load_plugin_textdomain( 'riskybuyer', false, dirname( plugin_basename( RISKYBUYER_FILE ) ) . '/languages' ); // phpcs:ignore PluginCheck.CodeAnalysis.DiscouragedFunctions.load_plugin_textdomainFound
-	}
-
 	public static function is_relevant_screen( $screen ) {
 		if ( ! $screen ) {
 			return false;

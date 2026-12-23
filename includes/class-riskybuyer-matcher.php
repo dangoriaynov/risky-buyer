@@ -20,15 +20,11 @@ class Riskybuyer_Order_Matcher {
 	 * @return array
 	 */
 	public static function build_marked_map() {
-		$orders = self::fetch_orders();
-		if ( empty( $orders ) ) {
-			return array();
-		}
-
-		$bl  = Riskybuyer_Blacklist::instance();
-		$map = array();
-		foreach ( $orders as $id => $o ) {
-			$entry = $bl->match( $o['phone'], $o['name'] );
+		$bl    = Riskybuyer_Blacklist::instance();
+		$limit = (int) apply_filters( 'riskybuyer_orders_scan_limit', 1500 );
+		$map   = array();
+		foreach ( Riskybuyer_Orders::customers( self::listed_status(), $limit ) as $id => $customer ) {
+			$entry = $bl->match_customer( $customer );
 			if ( $entry ) {
 				$map[ (string) $id ] = array(
 					'uuid'   => $entry['uuid'],
@@ -43,102 +39,17 @@ class Riskybuyer_Order_Matcher {
 	}
 
 	/**
-	 * Fetch [ id => [ phone(normalized), name(normalized) ] ] for current view.
+	 * Status the orders list is filtered by, '' = all.
 	 *
-	 * @return array
+	 * @return string
 	 */
-	protected static function fetch_orders() {
-		global $wpdb;
-
-		$limit = (int) apply_filters( 'riskybuyer_orders_scan_limit', 1500 );
-
-		$status = '';
-		if ( isset( $_GET['status'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
-			$status = sanitize_text_field( wp_unslash( $_GET['status'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
-		} elseif ( isset( $_GET['post_status'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
-			$status = sanitize_text_field( wp_unslash( $_GET['post_status'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
-		}
-		if ( 'all' === $status ) {
-			$status = '';
-		}
-
-		$hpos = false;
-		if ( class_exists( '\Automattic\WooCommerce\Utilities\OrderUtil' ) ) {
-			$hpos = \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
-		}
-
-		$rows = array();
-
-		if ( $hpos ) {
-			$ot   = $wpdb->prefix . 'wc_orders';
-			$at   = $wpdb->prefix . 'wc_order_addresses';
-			$args = array();
-			$cond = "o.type = 'shop_order'";
-			if ( '' !== $status ) {
-				$st     = ( 0 === strpos( $status, 'wc-' ) ) ? $status : 'wc-' . $status;
-				$cond  .= ' AND o.status = %s';
-				$args[] = $st;
-			} else {
-				$cond .= " AND o.status NOT IN ('trash','auto-draft','wc-checkout-draft')";
-			}
-			$args[] = $limit;
-
-			// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
-			$sql = $wpdb->prepare(
-				"SELECT o.id,
-				        ba.first_name b_first, ba.last_name b_last, ba.phone b_phone,
-				        sa.first_name s_first, sa.last_name s_last
-				   FROM {$ot} o
-				   LEFT JOIN {$at} ba ON ba.order_id = o.id AND ba.address_type = 'billing'
-				   LEFT JOIN {$at} sa ON sa.order_id = o.id AND sa.address_type = 'shipping'
-				  WHERE {$cond}
-				  ORDER BY o.date_created_gmt DESC
-				  LIMIT %d",
-				$args
-			);
-			$rows = $wpdb->get_results( $sql, ARRAY_A );
-			// phpcs:enable
-		} else {
-			$q = array(
-				'limit'   => $limit,
-				'orderby' => 'date',
-				'order'   => 'DESC',
-				'return'  => 'objects',
-				'type'    => 'shop_order',
-			);
-			if ( '' !== $status ) {
-				$q['status'] = ( 0 === strpos( $status, 'wc-' ) ) ? substr( $status, 3 ) : $status;
-			}
-			$objs = function_exists( 'wc_get_orders' ) ? wc_get_orders( $q ) : array();
-			foreach ( $objs as $o ) {
-				$rows[] = array(
-					'id'      => $o->get_id(),
-					'b_first' => $o->get_billing_first_name(),
-					'b_last'  => $o->get_billing_last_name(),
-					'b_phone' => $o->get_billing_phone(),
-					's_first' => $o->get_shipping_first_name(),
-					's_last'  => $o->get_shipping_last_name(),
-				);
+	protected static function listed_status() {
+		foreach ( array( 'status', 'post_status' ) as $arg ) {
+			if ( isset( $_GET[ $arg ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+				$status = sanitize_text_field( wp_unslash( $_GET[ $arg ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+				return 'all' === $status ? '' : $status;
 			}
 		}
-
-		$out = array();
-		if ( $rows ) {
-			foreach ( $rows as $r ) {
-				$id = (int) $r['id'];
-				if ( ! $id ) {
-					continue;
-				}
-				$name = Riskybuyer_Blacklist::normalize_name( trim( ( $r['b_first'] ?? '' ) . ' ' . ( $r['b_last'] ?? '' ) ) );
-				if ( '' === $name ) {
-					$name = Riskybuyer_Blacklist::normalize_name( trim( ( $r['s_first'] ?? '' ) . ' ' . ( $r['s_last'] ?? '' ) ) );
-				}
-				$out[ $id ] = array(
-					'phone' => Riskybuyer_Blacklist::normalize_phone( $r['b_phone'] ?? '' ),
-					'name'  => $name,
-				);
-			}
-		}
-		return $out;
+		return '';
 	}
 }

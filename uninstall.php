@@ -23,3 +23,4 @@ foreach ( $riskybuyer_tables as $riskybuyer_table ) {
 delete_option( 'riskybuyer_db_version' );
 delete_option( 'riskybuyer_settings' );
 delete_option( 'riskybuyer_sync_state' );
+delete_metadata( 'user', 0, 'riskybuyer_last_reason', '', true );

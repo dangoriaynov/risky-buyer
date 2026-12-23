@@ -96,3 +96,23 @@ it( 'a pasted list adds new people and skips the known and the unreadable', func
 	$georgi = $bl->match( '899333444', '' );
 	same( array( 'Георги Димов', '+359899333444', 'uncollected', 'season' ), array( $georgi['name_raw'], $georgi['phone_raw'], $georgi['reason_code'], $georgi['note'] ), 'added entry' );
 } );
+
+it( 'the order screen warns and links the buyer\'s other orders, without drafts and deleted ones', function () {
+	flag( '0888123456', '', 'fake', 'Never picks up' );
+	$other = order( '+359 888 123 456', 'A B' );
+	$draft = order( '0888123456', 'A B', array( 'status' => 'checkout-draft' ) );
+	$gone  = order( '0888123456', 'A B' );
+	$gone->delete( false );
+	order( '0877000000', 'C D' );
+	$order = order( '0888123456', 'A B' );
+
+	set_current_screen( 'hpos' === getenv( 'ORDER_STORAGE' ) ? 'woocommerce_page_wc-orders' : 'shop_order' );
+	$_GET = array( 'action' => 'edit', 'id' => $order->get_id() );
+	ob_start();
+	Riskybuyer_Order_Metabox::instance()->order_notice();
+	$html = ob_get_clean();
+	contains( 'Fake order', $html, 'reason' );
+	contains( 'Never picks up', $html, 'note' );
+	preg_match_all( '/>#(\d+)</', $html, $m );
+	same( array( (string) $other->get_id() ), $m[1], 'other orders' );
+} );

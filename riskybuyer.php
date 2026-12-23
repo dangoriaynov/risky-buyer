@@ -33,10 +33,14 @@ require_once RISKYBUYER_DIR . 'includes/storage/class-riskybuyer-local-table-pro
 require_once RISKYBUYER_DIR . 'includes/class-riskybuyer-settings.php';
 require_once RISKYBUYER_DIR . 'includes/class-riskybuyer-remote-sync.php';
 require_once RISKYBUYER_DIR . 'includes/class-riskybuyer-blacklist.php';
+require_once RISKYBUYER_DIR . 'includes/class-riskybuyer-orders.php';
 require_once RISKYBUYER_DIR . 'includes/class-riskybuyer-matcher.php';
 require_once RISKYBUYER_DIR . 'includes/class-riskybuyer-ajax.php';
 require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-orders-list.php';
 require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-order-metabox.php';
+require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-add-tab.php';
+require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-list-tab.php';
+require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-settings-tab.php';
 require_once RISKYBUYER_DIR . 'includes/admin/class-riskybuyer-admin-page.php';
 require_once RISKYBUYER_DIR . 'includes/class-riskybuyer-plugin.php';
 

@@ -25,7 +25,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 interface Riskybuyer_Storage_Provider {
 
 	/**
-	 * Return entries. $filters: status ('active'|'removed'|'all'), reason, search.
+	 * Return entries. $filters: status ('active'|'removed'|'all').
 	 *
 	 * @param array $filters Optional filters.
 	 * @return array<int,array> List of entry arrays.
