@@ -25,7 +25,10 @@
 					failed( res && res.data && res.data.message );
 				}
 			} )
-			.fail( function () { failed(); } );
+			.fail( function ( xhr ) {
+				var res = xhr.responseJSON;
+				failed( res && res.data && res.data.message );
+			} );
 	}
 
 	$( document ).on( 'click', '.rb-mark-btn', function ( e ) {
@@ -202,7 +205,7 @@
 	}
 
 	function apply() {
-		var ph = digits( $phone.val() );
+		var ph = digits( $phone.val() ).replace( /^0+/, '' ); // the list keeps +359…, people type 0…
 		var nm = ( $name.val() || '' ).trim().toLowerCase();
 		var or = $op.val() === 'OR';
 		var rs = $reason.val();
