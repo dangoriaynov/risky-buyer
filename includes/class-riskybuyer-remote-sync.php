@@ -19,6 +19,10 @@ class Riskybuyer_Remote_Sync {
 
 	const CRON = 'riskybuyer_sync_event';
 
+	/** The server takes this much in one request (MAX_ENTRIES, MAX_BODY_BYTES in server/app/main.py). */
+	const BATCH       = 500;
+	const BATCH_BYTES = 900000;
+
 	protected static $instance = null;
 
 	public static function instance() {
@@ -360,28 +364,61 @@ class Riskybuyer_Remote_Sync {
 				'phone'       => $e['phone_raw'],
 				'name'        => $e['name_raw'],
 				'reason'      => $e['reason_code'],
-				'note'        => $e['note'],
+				'note'        => mb_substr( (string) $e['note'], 0, 1000 ), // the server keeps no more
 				'source_site' => $e['source_site'],
 				'status'      => $e['status'],
 				'updated_at'  => ! empty( $e['updated_at'] ) ? $e['updated_at'] : $e['created_at'],
 			);
 		}
+		return $this->send( $payload );
+	}
 
-		$res = wp_remote_post(
-			Riskybuyer_Settings::server_url() . '/entries',
-			array(
-				'timeout' => 20,
-				'headers' => array_merge( $this->headers(), array( 'Content-Type' => 'application/json' ) ),
-				'body'    => wp_json_encode( array( 'entries' => $payload ) ),
-			)
-		);
-		if ( is_wp_error( $res ) ) {
-			return $res;
+	/**
+	 * Send entries in batches the server accepts. Returns the number sent, or WP_Error.
+	 *
+	 * @param array $entries Entries in the server's format.
+	 * @param int   $timeout Seconds to wait for each answer.
+	 * @return int|WP_Error
+	 */
+	protected function send( array $entries, $timeout = 20 ) {
+		$batches = array();
+		$batch   = array();
+		$size    = 0;
+		foreach ( $entries as $e ) {
+			$json = wp_json_encode( $e, JSON_UNESCAPED_UNICODE );
+			if ( $batch && ( count( $batch ) >= self::BATCH || $size + strlen( $json ) > self::BATCH_BYTES ) ) {
+				$batches[] = $batch;
+				$batch     = array();
+				$size      = 0;
+			}
+			$batch[] = $json;
+			$size   += strlen( $json ) + 1;
 		}
-		$code = (int) wp_remote_retrieve_response_code( $res );
-		if ( $code < 200 || $code >= 300 ) {
-			return new WP_Error( 'riskybuyer_http', 'HTTP ' . $code . ' ' . wp_remote_retrieve_body( $res ) );
+		if ( $batch ) {
+			$batches[] = $batch;
 		}
-		return count( $payload );
+
+		$sent = 0;
+		foreach ( $batches as $batch ) {
+			$res  = wp_remote_post(
+				Riskybuyer_Settings::server_url() . '/entries',
+				array(
+					'timeout' => $timeout,
+					'headers' => array_merge( $this->headers(), array( 'Content-Type' => 'application/json' ) ),
+					'body'    => '{"entries":[' . implode( ',', $batch ) . ']}',
+				)
+			);
+			$code = is_wp_error( $res ) ? 0 : (int) wp_remote_retrieve_response_code( $res );
+			if ( $code < 200 || $code >= 300 ) {
+				$why = is_wp_error( $res ) ? $res->get_error_message() : 'HTTP ' . $code . ' ' . wp_remote_retrieve_body( $res );
+				if ( $sent ) {
+					/* translators: 1: entries already sent, 2: all entries, 3: error message */
+					$why = sprintf( __( 'sent %1$d of %2$d, then: %3$s', 'riskybuyer' ), $sent, count( $entries ), $why );
+				}
+				return new WP_Error( 'riskybuyer_http', $why );
+			}
+			$sent += count( $batch );
+		}
+		return $sent;
 	}
 }

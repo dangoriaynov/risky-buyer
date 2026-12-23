@@ -153,12 +153,58 @@ it( 'only the active entries of this shop are sent', function () {
 		$body['entries'],
 		'entries'
 	);
-	serve( 422, array( 'detail' => 'too many' ) );
+	serve( 422, array( 'detail' => 'refused' ) );
 	same( true, is_wp_error( Riskybuyer_Remote_Sync::instance()->push_all() ), 'a refused push is an error' );
 	sync_on( '' );
 	$before = count( Shop_Tests::$sent );
 	same( true, is_wp_error( Riskybuyer_Remote_Sync::instance()->push_all() ), 'without a key' );
 	same( $before, count( Shop_Tests::$sent ), 'requests without a key' );
+} );
+
+/** A server with the limits of the real one; returns nothing for what it refused. */
+function accept_like_the_server( array &$taken, $fail_at = 0 ) {
+	Shop_Tests::$server = function ( $url, $args ) use ( &$taken, $fail_at ) {
+		static $calls = 0;
+		$entries = json_decode( $args['body'], true )['entries'];
+		if ( ++$calls === $fail_at ) {
+			return array( 503, '' );
+		}
+		if ( count( $entries ) > 500 || strlen( $args['body'] ) > 1024 * 1024 ) {
+			return array( 422, '' );
+		}
+		$taken = array_merge( $taken, $entries );
+		return array( 200, array( 'ok' => true, 'upserted' => count( $entries ) ) );
+	};
+}
+
+function own_entries( $count, $note = '' ) {
+	global $wpdb;
+	$rows = array();
+	for ( $n = 0; $n < $count; $n++ ) {
+		$rows[] = $wpdb->prepare( '(%s, %s, %s, %s, %s)', "own-entry-$n", '888000000', '+359888000000', $note, '2030-01-01 00:00:00' );
+	}
+	$wpdb->query( 'INSERT INTO ' . Riskybuyer_Local_Table_Provider::table() . ' (uuid, phone_norm, phone_raw, note, created_at) VALUES ' . implode( ',', $rows ) );
+}
+
+it( 'a list longer than one request takes is sent in parts', function () {
+	sync_on();
+	own_entries( 1001 );
+	$taken = array();
+	accept_like_the_server( $taken );
+	same( 1001, Riskybuyer_Remote_Sync::instance()->push_all(), 'sent' );
+	same( array( 1001, 3 ), array( count( array_unique( wp_list_pluck( $taken, 'uuid' ) ) ), count( Shop_Tests::$sent ) ), 'entries, requests' );
+
+	accept_like_the_server( $taken, 2 );
+	contains( '500 of 1001', Riskybuyer_Remote_Sync::instance()->push_all()->get_error_message(), 'error after the first part' );
+} );
+
+it( 'long notes do not make a request too big', function () {
+	sync_on();
+	own_entries( 500, str_repeat( 'Ж', 3000 ) );
+	$taken = array();
+	accept_like_the_server( $taken );
+	same( 500, Riskybuyer_Remote_Sync::instance()->push_all(), 'sent' );
+	same( str_repeat( 'Ж', 1000 ), $taken[0]['note'], 'note' );
 } );
 
 foreach ( array( 200 => array( true, null ), 401 => array( false, 'invalid' ), 403 => array( false, 'invalid' ), 500 => array( false, 'unreachable' ) ) as $code => $expected ) {
