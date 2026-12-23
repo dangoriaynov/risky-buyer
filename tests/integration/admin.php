@@ -90,3 +90,17 @@ it( 'the customer search groups orders by phone and shows their numbers', functi
 	same( array(), $find( 'Ив_н' ), 'an underscore stands for itself' );
 	same( array(), $find( 'И' ), 'one letter is too little' );
 } );
+
+it( 'the customer search finds a phone however it was written', function () {
+	order( '0888 123-456', 'Иван Петров' );
+	order( '+359 (88) 812 34 57', 'Мария Колева' );
+	$names = function ( $q ) {
+		return array_column( ajax( 'search_customers', array( 'q' => $q ) )['data']['results'], 'name' );
+	};
+	foreach ( array( '0888123456', '0888 123 456', '+359888123456', '00359 888 123456', '888123456' ) as $q ) {
+		same( array( 'Иван Петров' ), $names( $q ), $q );
+	}
+	foreach ( array( '08881234', '+35988812', '0888 12' ) as $q ) {
+		same( array( 'Мария Колева', 'Иван Петров' ), $names( $q ), $q );
+	}
+} );

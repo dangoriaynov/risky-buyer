@@ -322,6 +322,7 @@
 	var $results = $( '#rb-cust-results' );
 	var emptyText = $results.attr( 'data-empty' ) || '';
 	var timer;
+	var asked = 0; // answers to an older text can come later than those to the newer one
 
 	function render( items ) {
 		$results.empty();
@@ -347,13 +348,15 @@
 	}
 	function search() {
 		var q = $.trim( $q.val() || '' );
+		var mine = ++asked;
 		if ( q.length < 2 ) { $results.hide().empty(); return; }
 		loading();
 		$.post( RiskyBuyerData.ajax_url, { action: 'riskybuyer_search_customers', nonce: RiskyBuyerData.nonce, q: q } )
 			.done( function ( r ) {
+				if ( mine !== asked ) { return; }
 				if ( r && r.success && r.data ) { render( r.data.results ); } else { showError(); }
 			} )
-			.fail( showError );
+			.fail( function () { if ( mine === asked ) { showError(); } } );
 	}
 
 	$q.on( 'input', function () { clearTimeout( timer ); timer = setTimeout( search, 300 ); } );

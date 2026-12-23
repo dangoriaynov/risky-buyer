@@ -52,59 +52,11 @@ class Riskybuyer_Ajax {
 	 * @return array<int,array{name:string,phone:string,label:string}>
 	 */
 	protected function search_order_customers( $q ) {
-		global $wpdb;
-		$like   = '%' . $wpdb->esc_like( $q ) . '%';
-		$digits = preg_replace( '/\D+/', '', $q );
-		$plike  = '' !== $digits ? '%' . $wpdb->esc_like( $digits ) . '%' : $like;
-		$hpos   = class_exists( '\Automattic\WooCommerce\Utilities\OrderUtil' )
-			&& \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
-
-		// Pull recent matching billing rows per order, then group in PHP.
-		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
-		if ( $hpos ) {
-			$addr = $wpdb->prefix . 'wc_order_addresses';
-			$ord  = $wpdb->prefix . 'wc_orders';
-			$rows = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT a.order_id AS oid, a.first_name, a.last_name, a.phone
-					FROM {$addr} a
-					INNER JOIN {$ord} o ON o.id = a.order_id
-					WHERE a.address_type = 'billing' AND o.type = 'shop_order'
-					AND ( CONCAT_WS(' ', a.first_name, a.last_name) LIKE %s
-						OR REPLACE(REPLACE(REPLACE(a.phone,' ',''),'-',''),'+','') LIKE %s )
-					ORDER BY a.order_id DESC
-					LIMIT 80",
-					$like,
-					$plike
-				),
-				ARRAY_A
-			);
-		} else {
-			$rows = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT post_id AS oid,
-						MAX(CASE WHEN meta_key = '_billing_first_name' THEN meta_value END) AS first_name,
-						MAX(CASE WHEN meta_key = '_billing_last_name' THEN meta_value END) AS last_name,
-						MAX(CASE WHEN meta_key = '_billing_phone' THEN meta_value END) AS phone
-					FROM {$wpdb->postmeta}
-					WHERE meta_key IN ('_billing_first_name', '_billing_last_name', '_billing_phone')
-					GROUP BY post_id
-					HAVING ( CONCAT_WS(' ', first_name, last_name) LIKE %s OR phone LIKE %s )
-					ORDER BY post_id DESC
-					LIMIT 80",
-					$like,
-					$plike
-				),
-				ARRAY_A
-			);
-		}
-		// phpcs:enable
-
 		// Group into distinct customers (by normalized phone, else normalized name);
 		// keep the most recent name and collect their order ids.
 		$groups = array();
 		$order  = array();
-		foreach ( (array) $rows as $r ) {
+		foreach ( Riskybuyer_Orders::search( $q ) as $r ) {
 			$name  = trim( (string) $r['first_name'] . ' ' . (string) $r['last_name'] );
 			$phone = trim( (string) $r['phone'] );
 			if ( '' === $name && '' === $phone ) {

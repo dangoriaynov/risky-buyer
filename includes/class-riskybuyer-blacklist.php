@@ -140,6 +140,25 @@ class Riskybuyer_Blacklist {
 		return '+' . $cc . $digits;
 	}
 
+	/**
+	 * The digits of a phone typed whole or in part that every way of writing it shares:
+	 * without the country code or the leading zero. '' when there are no digits.
+	 *
+	 * @param string $s Typed text.
+	 * @return string
+	 */
+	public static function phone_part( $s ) {
+		$s      = trim( (string) $s );
+		$digits = preg_replace( '/\D+/', '', $s );
+		$bare   = ltrim( $digits, '0' );
+		$cc     = self::default_country_code();
+		$abroad = '+' === substr( $s, 0, 1 ) || '00' === substr( $digits, 0, 2 ) || strlen( $bare ) > 9;
+		if ( $abroad && '' !== $cc && 0 === strpos( $bare, $cc ) && strlen( $bare ) > strlen( $cc ) ) {
+			return ltrim( substr( $bare, strlen( $cc ) ), '0' );
+		}
+		return $bare;
+	}
+
 	public static function normalize_name( $s ) {
 		$s = (string) $s;
 		$s = function_exists( 'mb_strtolower' ) ? mb_strtolower( $s, 'UTF-8' ) : strtolower( $s );
