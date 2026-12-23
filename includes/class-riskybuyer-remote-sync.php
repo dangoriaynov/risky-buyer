@@ -199,6 +199,7 @@ class Riskybuyer_Remote_Sync {
 			$state['last_updated'] = $updated;
 			Riskybuyer_Settings::set_state( $state );
 		} while ( $more && $from !== $to );
+		$this->push_removals();
 		return true;
 	}
 
@@ -308,17 +309,63 @@ class Riskybuyer_Remote_Sync {
 	}
 
 	/**
-	 * Active cached entries (for merging into the matcher).
+	 * Active cached entries (for merging into the matcher), without those removed on this site.
 	 *
 	 * @return array<int,array>
 	 */
 	public function cached_active() {
 		global $wpdb;
-		$t = Riskybuyer_Local_Table_Provider::cache_table();
+		$t     = Riskybuyer_Local_Table_Provider::cache_table();
+		$local = Riskybuyer_Local_Table_Provider::table();
 		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
-		$rows = $wpdb->get_results( "SELECT * FROM {$t} WHERE status = 'active' ORDER BY updated_at DESC LIMIT 100000", ARRAY_A );
+		$rows = $wpdb->get_results(
+			"SELECT c.* FROM {$t} c LEFT JOIN {$local} l ON l.uuid = c.uuid AND l.status = 'removed'
+			WHERE c.status = 'active' AND l.uuid IS NULL ORDER BY c.updated_at DESC LIMIT 100000",
+			ARRAY_A
+		);
 		// phpcs:enable
 		return $rows ? $rows : array();
+	}
+
+	/**
+	 * One active entry of the shared list, as the cache holds it.
+	 *
+	 * @param string $uuid Entry uuid.
+	 * @return array|null
+	 */
+	public function cached( $uuid ) {
+		global $wpdb;
+		$t = Riskybuyer_Local_Table_Provider::cache_table();
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t} WHERE uuid = %s AND status = 'active'", $uuid ), ARRAY_A );
+		return $row ? $row : null;
+	}
+
+	/**
+	 * Tell the server which of this site's entries were removed here. What the server still
+	 * holds as active is repeated at every pull, so an unanswered request is not lost.
+	 *
+	 * @param string[] $uuids Just removed; empty = everything the server has not confirmed yet.
+	 */
+	public function push_removals( array $uuids = array() ) {
+		global $wpdb;
+		if ( ! Riskybuyer_Settings::is_sync_enabled() || '' === Riskybuyer_Settings::api_key() ) {
+			return;
+		}
+		if ( ! $uuids ) {
+			$t     = Riskybuyer_Local_Table_Provider::cache_table();
+			$local = Riskybuyer_Local_Table_Provider::table();
+			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
+			$uuids = $wpdb->get_col( $wpdb->prepare( "SELECT l.uuid FROM {$local} l JOIN {$t} c ON c.uuid = l.uuid AND c.status = 'active' WHERE l.status = 'removed' AND l.source_site = %s", Riskybuyer_Blacklist::instance()->provider()->source_site() ) );
+		}
+		$removals = array();
+		foreach ( $uuids as $uuid ) {
+			$removals[] = array(
+				'uuid'   => $uuid,
+				'status' => 'removed',
+			);
+		}
+		$this->send( $removals, 8 );
 	}
 
 	public function cache_count() {

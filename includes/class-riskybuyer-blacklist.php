@@ -231,12 +231,51 @@ class Riskybuyer_Blacklist {
 		return $this->provider->update( $uuid, $allowed );
 	}
 
+	/**
+	 * Remove an entry of this site, here and in the shared list. Another site's entry stays in
+	 * the shared list and is only no longer used here.
+	 *
+	 * @param string $uuid Entry uuid.
+	 * @return string|WP_Error 'removed' or 'hidden'.
+	 */
 	public function delete_entry( $uuid ) {
 		if ( ! $this->can_manage() ) {
 			return new WP_Error( 'riskybuyer_forbidden', __( 'Only an administrator can delete.', 'riskybuyer' ) );
 		}
 		$this->idx = null;
-		return $this->provider->delete( $uuid );
+		$sync      = Riskybuyer_Remote_Sync::instance();
+		$own       = $this->provider->source_site();
+
+		if ( $this->provider->get( $uuid ) ) {
+			if ( ! $this->provider->delete( $uuid ) ) {
+				return new WP_Error( 'riskybuyer_db', __( 'Database write error.', 'riskybuyer' ) );
+			}
+			$site = $own;
+		} else {
+			$shared = $sync->cached( $uuid );
+			if ( ! $shared ) {
+				return new WP_Error( 'riskybuyer_not_found', __( 'This entry is no longer in the list. Reload the page.', 'riskybuyer' ) );
+			}
+			$site = $shared['source_site'];
+			// A removed row under the same uuid, without the person's data: matching leaves such entries out.
+			$mark = $this->provider->add(
+				array(
+					'uuid'        => $uuid,
+					'source_site' => $site,
+					'status'      => 'removed',
+					'created_by'  => get_current_user_id(),
+					'created_at'  => current_time( 'mysql' ),
+				)
+			);
+			if ( is_wp_error( $mark ) ) {
+				return $mark;
+			}
+		}
+		if ( $site !== $own ) {
+			return 'hidden';
+		}
+		$sync->push_removals( array( $uuid ) );
+		return 'removed';
 	}
 
 	public function all( $filters = array() ) {

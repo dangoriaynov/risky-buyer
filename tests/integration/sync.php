@@ -161,6 +161,66 @@ it( 'only the active entries of this shop are sent', function () {
 	same( $before, count( Shop_Tests::$sent ), 'requests without a key' );
 } );
 
+/** The entries the plugin asked the server to remove. */
+function asked_to_remove() {
+	$uuids = array();
+	foreach ( Shop_Tests::$sent as $request ) {
+		foreach ( json_decode( $request['args']['body'] ?? '', true )['entries'] ?? array() as $entry ) {
+			if ( 'removed' === $entry['status'] ) {
+				same( array( 'uuid', 'status' ), array_keys( $entry ), 'nothing about the person is sent' );
+				$uuids[] = $entry['uuid'];
+			}
+		}
+	}
+	return $uuids;
+}
+
+it( 'a person this shop removed is removed from the shared list, even if the server was down', function () {
+	sync_on();
+	$own = flag( '0888123456', '' );
+	order( '0888123456', 'A' );
+	serve( 200, array( 'entries' => array( shared( array( 'uuid' => $own['uuid'], 'source_site' => 'shop.test' ) ) ), 'cursor' => 1 ) );
+	pull();
+	Shop_Tests::$server = null;
+	Shop_Tests::$sent   = array();
+	same( true, ajax( 'unmark', array( 'uuid' => $own['uuid'] ) )['success'], 'answer' );
+	same( array( $own['uuid'] ), asked_to_remove(), 'asked at once' );
+	same( array(), marked(), 'marked while the server still has them' );
+
+	Shop_Tests::$sent = array();
+	serve( 200, array( 'entries' => array(), 'cursor' => 1 ) );
+	pull();
+	same( array( $own['uuid'] ), asked_to_remove(), 'asked again' );
+	Shop_Tests::$sent = array();
+	serve( 200, array( 'entries' => array( shared( array( 'uuid' => $own['uuid'], 'status' => 'removed' ) ) ), 'cursor' => 2 ) );
+	pull();
+	same( array(), asked_to_remove(), 'after the server confirmed' );
+} );
+
+it( "another shop's entry can be switched off here without touching the shared list", function () {
+	sync_on();
+	$order = order( '0888123456', 'Иван Петров' );
+	serve( 200, array( 'entries' => array( shared() ), 'cursor' => 1 ) );
+	pull();
+	same( 1, count( marked() ), 'marked before' );
+	ob_start();
+	Riskybuyer_Order_Metabox::instance()->render_box( $order );
+	contains( 'Do not mark on this site', ob_get_clean(), 'button' );
+	same( 'hidden', ajax( 'unmark', array( 'uuid' => shared()['uuid'] ) )['data']['result'], 'answer' );
+	same( array(), marked(), 'marked after' );
+	pull();
+	same( array(), marked(), 'marked after the next pull' );
+	same( array(), asked_to_remove(), 'asked to remove' );
+	$kept = Riskybuyer_Blacklist::instance()->get( shared()['uuid'] );
+	same( array( '', '' ), array( $kept['phone_raw'], $kept['name_raw'] ), 'what is kept about the person' );
+} );
+
+it( 'removing what is not there is not a success', function () {
+	$answer = ajax( 'unmark', array( 'uuid' => 'nobody' ) );
+	same( false, $answer['success'], 'answer' );
+	contains( 'no longer in the list', $answer['data']['message'], 'message' );
+} );
+
 /** A server with the limits of the real one; returns nothing for what it refused. */
 function accept_like_the_server( array &$taken, $fail_at = 0 ) {
 	Shop_Tests::$server = function ( $url, $args ) use ( &$taken, $fail_at ) {

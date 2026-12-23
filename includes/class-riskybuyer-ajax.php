@@ -292,9 +292,14 @@ class Riskybuyer_Ajax {
 
 		$result = $bl->delete_entry( $uuid );
 		if ( is_wp_error( $result ) ) {
-			wp_send_json_error( array( 'message' => $result->get_error_message() ), 403 );
+			wp_send_json_error( array( 'message' => $result->get_error_message() ), 'riskybuyer_forbidden' === $result->get_error_code() ? 403 : null );
 		}
 
-		wp_send_json_success( array( 'message' => __( 'Marker removed.', 'riskybuyer' ) ) );
+		wp_send_json_success(
+			array(
+				'result'  => $result,
+				'message' => __( 'Marker removed.', 'riskybuyer' ),
+			)
+		);
 	}
 }
