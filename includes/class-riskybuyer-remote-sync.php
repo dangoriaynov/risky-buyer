@@ -38,7 +38,7 @@ class Riskybuyer_Remote_Sync {
 	}
 
 	/**
-	 * Keep the hourly cron in sync with the enabled flag.
+	 * Keep the daily cron in sync with the enabled flag.
 	 */
 	public function maybe_schedule() {
 		$scheduled = wp_next_scheduled( self::CRON );

@@ -21,7 +21,7 @@ import secrets
 import datetime
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import contextmanager
 from typing import List, Optional
 
@@ -93,24 +93,24 @@ async def limits_and_headers(request: Request, call_next):
 
 
 _hits_lock = threading.Lock()
-_hits: dict = {}
+_hits: OrderedDict = OrderedDict()  # the longest silent first
+HITS_MAX = 10000
+ALL_APPEALS = "appeal:*"
 
 
 def allow(key: str, limit: int, window: float, now: Optional[float] = None) -> bool:
     """Sliding window: at most `limit` accepted calls per `window` seconds for this key."""
     now = time.monotonic() if now is None else now
     with _hits_lock:
-        if len(_hits) > 10000:
-            for k in [k for k, q in _hits.items() if not q or q[-1] <= now - window]:
-                del _hits[k]
-            if len(_hits) > 10000:
-                return False
         q = _hits.setdefault(key, deque())
         while q and q[0] <= now - window:
             q.popleft()
         if len(q) >= limit:
             return False
         q.append(now)
+        _hits.move_to_end(key)
+        if len(_hits) > HITS_MAX:
+            del _hits[next(k for k in _hits if k != ALL_APPEALS)]
         return True
 
 
@@ -419,7 +419,7 @@ def submit_appeal(payload: AppealIn, request: Request):
     too_many = HTTPException(status_code=429, detail="Too many requests, please try again later")
     if not allow("appeal:" + visitor(request), *APPEALS_PER_IP):
         raise too_many
-    status = "new" if allow("appeal:*", *APPEALS_TOTAL) else "held"
+    status = "new" if allow(ALL_APPEALS, *APPEALS_TOTAL) else "held"
     with session() as conn:
         if status == "held" and conn.execute("SELECT COUNT(*) FROM appeals WHERE status = 'held'").fetchone()[0] >= APPEALS_HELD_MAX:
             raise too_many

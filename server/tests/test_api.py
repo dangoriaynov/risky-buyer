@@ -278,6 +278,34 @@ def test_many_appeals_from_others_do_not_close_the_form(api, monkeypatch, capsys
     assert ["[new]" in line for line in printed] == [True, True, False, False]
 
 
+def test_a_crowd_of_visitors_neither_closes_the_form_nor_resets_the_daily_total(api, monkeypatch, capsys):
+    monkeypatch.setattr(api.main, "HITS_MAX", 3)
+    monkeypatch.setattr(api.main, "APPEALS_TOTAL", (2, 86400))
+    for n in range(8):
+        crowd = TestClient(api.main.app, client=(f"198.51.100.{n}", 50000))
+        assert crowd.post("/v1/appeal", json={"message": "m"}).status_code == 200
+    assert len(api.main._hits) == 3
+    api.manage.main(["appeals"])
+    assert capsys.readouterr().out.count("[new]") == 2
+
+
+def test_appeals_are_erased_by_number_or_all_held_at_once(api, monkeypatch, capsys):
+    monkeypatch.setattr(api.main, "APPEALS_TOTAL", (2, 86400))
+    for n in range(4):
+        api.post("/v1/appeal", json={"message": f"m{n}"})
+
+    def left(*command):
+        code = api.manage.main(["erase-appeals", *command])
+        capsys.readouterr()
+        api.manage.main(["appeals"])
+        return code, sorted(line.split()[0] for line in capsys.readouterr().out.splitlines())
+    assert left("1", "3") == (0, ["#2", "#4"])
+    assert left("--held") == (0, ["#2"])
+    assert left("99") == (1, ["#2"])
+    with pytest.raises(SystemExit):
+        api.manage.main(["erase-appeals"])
+
+
 @pytest.mark.parametrize("one, other, same", [
     ("198.51.100.1", "198.51.100.2", False),
     ("2001:db8:1:1::1", "2001:db8:1:1::2", True),

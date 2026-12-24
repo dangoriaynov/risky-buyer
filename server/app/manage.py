@@ -5,6 +5,7 @@ Usage (from the server/ directory):
     python -m app.manage list-keys
     python -m app.manage revoke-key <id from list-keys>
     python -m app.manage appeals
+    python -m app.manage erase-appeals <id>... | --held
 """
 
 import argparse
@@ -67,6 +68,18 @@ def list_appeals() -> None:
             print("#%d [%s] %s | %s | %s | %s" % (r["id"], r["status"], r["created_at"], clean(r["name"]), clean(r["phone"]), clean(r["message"])[:120]))
 
 
+def erase_appeals(ids=(), held: bool = False) -> int:
+    """Answered or junk appeals: the person's name, phone and words do not outlive their purpose."""
+    init_db()
+    with session() as conn:
+        if held:
+            erased = conn.execute("DELETE FROM appeals WHERE status = 'held'").rowcount
+        else:
+            erased = sum(conn.execute("DELETE FROM appeals WHERE id = ?", (i,)).rowcount for i in ids)
+    print("Erased: %d" % erased)
+    return erased
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.manage")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -77,6 +90,10 @@ def main(argv=None) -> int:
     commands.add_parser("list-keys")
     commands.add_parser("revoke-key").add_argument("id")
     commands.add_parser("appeals")
+    erase = commands.add_parser("erase-appeals")
+    which = erase.add_mutually_exclusive_group(required=True)
+    which.add_argument("id", nargs="*", type=int, default=[])
+    which.add_argument("--held", action="store_true", help="all appeals kept aside during a flood")
     args = parser.parse_args(argv)
     if args.command == "create-key":
         create_key(args.domain, args.scope, args.days)
@@ -84,6 +101,8 @@ def main(argv=None) -> int:
         list_keys()
     elif args.command == "revoke-key":
         return 0 if revoke_key(args.id) else 1
+    elif args.command == "erase-appeals":
+        return 0 if erase_appeals(args.id, args.held) else 1
     else:
         list_appeals()
     return 0
