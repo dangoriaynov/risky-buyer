@@ -87,7 +87,7 @@ legacy orders screen.
 
 - **Build the distributable zip** (`riskybuyer.zip`, gitignored) from a clean
   copy of the plugin files minus the `.distignore` exclusions
-  (`server/`, `docs/`, `tests/`, `bin/`, `README.md`, dotfiles), packed under a
+  (`server/`, `deploy/`, `docs/`, `tests/`, `bin/`, `README.md`, dotfiles), packed under a
   top-level `riskybuyer/` folder.
 - **Release:** bump the version in `riskybuyer.php` (header `Version:` and the
   `RISKYBUYER_VERSION` constant) and `readme.txt` (`Stable tag` + a `Changelog`
