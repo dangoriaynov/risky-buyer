@@ -11,6 +11,7 @@ Lightweight **FastAPI** app with **SQLite**, served behind the homelab
   matching it. Entries removed earlier, or by hand in the database, are erased when the service starts.
 - Limits: 500 entries and 1 MB per push; the appeal form is rate-limited per visitor. Past 200 appeals a
   day from everyone together the rest is stored as `held`, listed after the new ones.
+  An answered appeal is erased by hand, see below.
 - Authenticated write: `POST /v1/entries`, `DELETE /v1/entries/{uuid}` —
   requires `Authorization: Bearer <key>` whose scope is `write`. The server
   stamps `source_site` from the key, and updates/deletes only affect that
@@ -20,7 +21,7 @@ Lightweight **FastAPI** app with **SQLite**, served behind the homelab
 ## Layout
 ```
 app/main.py        FastAPI app, DB, auth, endpoints, static
-app/manage.py      CLI: create-key / list-keys / revoke-key / appeals
+app/manage.py      CLI: create-key / list-keys / revoke-key / appeals / erase-appeals
 app/static/        index.html, terms.html, privacy.html
 deploy/risky-buyer.service  systemd unit (uvicorn on :8080)
 deploy/nginx-riskybuyer.conf nginx-proxy vhost template
@@ -48,6 +49,13 @@ cd /opt/risky-buyer/server
 /opt/risky-buyer/venv/bin/python -m app.manage create-key example.com read --days 365   # reads only, for a year
 /opt/risky-buyer/venv/bin/python -m app.manage list-keys             # id, site, scope, expiry, last day used
 /opt/risky-buyer/venv/bin/python -m app.manage revoke-key <id>       # works at once
+```
+
+## Appeals
+```bash
+/opt/risky-buyer/venv/bin/python -m app.manage appeals
+/opt/risky-buyer/venv/bin/python -m app.manage erase-appeals 12 15   # answered: name, phone and message are gone
+/opt/risky-buyer/venv/bin/python -m app.manage erase-appeals --held  # everything kept aside in a flood
 ```
 
 ## Visitors' addresses behind Cloudflare
