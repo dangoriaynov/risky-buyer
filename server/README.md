@@ -30,16 +30,15 @@ tests/             pytest; `make check` in server/ runs it and pip-audit over co
 ```
 
 ## Deploy (LXC container on the homelab)
+`hl deploy risky-buyer` ships the code; `deploy/ct.sh` in the repository root does the rest. The gateway installs it
+as `/usr/local/sbin/ct` for root only (interface: uscc-backup `docs/ct.md`): `ct deploy` installs packages, the user
+and the directories, `ct update` the dependencies and restarts, `ct backup|restore|check` cover the nightly backup.
+
+Once for a new container:
 ```bash
-# 1) container
-lxc launch images:ubuntu/24.04 risky-buyer
-# 2) inside: python + venv
-lxc exec risky-buyer -- bash -lc 'apt-get update && apt-get install -y python3-venv'
-lxc exec risky-buyer -- useradd --system --create-home --home-dir /opt/risky-buyer risky-buyer
-# 3) copy app to /opt/risky-buyer/server, create venv, pip install -r requirements.txt -c constraints.txt
-# 4) put RB_PROXY=<reverse proxy address> into /etc/risky-buyer/risky-buyer.env (0600),
-#    install deploy/risky-buyer.service, enable + start
-# 5) on nginx-proxy: add deploy/nginx-riskybuyer.conf (set __APP_IP__), certbot --nginx
+# 1) RB_PROXY=<reverse proxy address> into /etc/risky-buyer/risky-buyer.env (0600)
+# 2) deploy/risky-buyer.service into /etc/systemd/system, then systemctl enable --now risky-buyer
+# 3) on nginx-proxy: deploy/nginx-riskybuyer.conf (set __APP_IP__), certbot --nginx
 ```
 
 ## API keys
