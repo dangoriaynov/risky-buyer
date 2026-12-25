@@ -4,7 +4,7 @@ Tags: woocommerce, orders, customers, blacklist, fraud
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.0.4
+Stable tag: 1.0.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -101,6 +101,13 @@ The service is provided by the plugin author. Terms of Use:
 https://riskybuyer.com/terms — Privacy Policy: https://riskybuyer.com/privacy
 
 == Changelog ==
+
+= 1.0.5 =
+* A landline is one number however it is typed: with or without the country code, with a 0 after it, or without any 0. Saved entries are brought in line on update.
+* Order screen: the other orders of the buyer are found for short landlines too.
+* Adding one client, correcting an entry and pasting a list judge a phone alike; too few digits without a name are refused.
+* Shared list: a removed customer stays removed in every shop, even after the service went back to a backup.
+* An edit the database refused is shown as an error, not as saved.
 
 = 1.0.4 =
 * Removing a customer erases their data in your shop's database too, also for customers removed before this update.

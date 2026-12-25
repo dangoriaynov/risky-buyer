@@ -10,7 +10,7 @@ Interface language: Bulgarian (the shop's audience).
 
 ## Status
 
-`v1.0.4`. The list is stored locally; central sync is optional (Settings tab).
+`v1.0.5`. The list is stored locally; central sync is optional (Settings tab).
 Releases are currently uploaded to the site **manually** (see Deploy). Not yet
 published in the WordPress.org directory.
 
