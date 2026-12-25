@@ -45,3 +45,16 @@ it( 'an upgrade erases people removed before, and only them', function () {
 	same( array( '', '', '', '' ), array( $rows[ $gone['uuid'] ]['phone_raw'], $rows[ $gone['uuid'] ]['phone_norm'], $rows[ $gone['uuid'] ]['name_raw'], $rows[ $gone['uuid'] ]['name_norm'] ), 'removed' );
 	same( array( '+359899000000', 'Мария Колева' ), array( $rows[ $kept['uuid'] ]['phone_raw'], $rows[ $kept['uuid'] ]['name_raw'] ), 'active' );
 } );
+
+it( 'an upgrade brings saved phones in line with the present rules', function () {
+	global $wpdb;
+	$own    = flag( '+359 2 812 3456', '' );
+	$shared = 'aaaaaaaa-0000-0000-0000-000000000001';
+	$old    = array( 'phone_raw' => '+359028123456', 'phone_norm' => '028123456' );
+	$wpdb->update( Riskybuyer_Local_Table_Provider::table(), $old, array( 'uuid' => $own['uuid'] ) );
+	$wpdb->insert( Riskybuyer_Local_Table_Provider::cache_table(), $old + array( 'uuid' => $shared ) );
+	update_option( 'riskybuyer_db_version', '3' );
+	Riskybuyer_Local_Table_Provider::maybe_install();
+	same( '928123456', Riskybuyer_Blacklist::instance()->get( $own['uuid'] )['phone_norm'], 'own' );
+	same( '928123456', Riskybuyer_Remote_Sync::instance()->cached( $shared )['phone_norm'], 'shared' );
+} );

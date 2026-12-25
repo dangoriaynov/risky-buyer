@@ -335,6 +335,17 @@ def test_the_appeal_form_runs_out_per_visitor(api):
     assert api.post("/v1/appeal", json={"message": "x", "website": "spam"}).status_code == 200
 
 
+def test_the_appeal_form_takes_no_more_than_is_kept(api):
+    """What the server would cut off silently must not fit in the field."""
+    import re
+    fields = {"name": "ap-name", "phone": "ap-phone", "message": "ap-msg"}
+    limits = {f: int(re.search(rf'id="{i}" maxlength="(\d+)"', api.get("/").text)[1]) for f, i in fields.items()}
+    api.post("/v1/appeal", json={f: "x" * n for f, n in limits.items()})
+    with api.main.session() as conn:
+        row = conn.execute("SELECT name, phone, message FROM appeals").fetchone()
+    assert {f: len(row[f]) for f in fields} == limits
+
+
 def test_an_empty_appeal_spends_nothing(api):
     codes = [api.post("/v1/appeal", json={"message": " "}).status_code for _ in range(api.main.APPEALS_PER_IP[0] + 1)]
     assert set(codes) == {400}

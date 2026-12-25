@@ -88,12 +88,10 @@ class Riskybuyer_Blacklist {
 	/* --------------------------------------------------------------------- */
 
 	public static function normalize_phone( $s ) {
-		$digits = preg_replace( '/\D+/', '', (string) $s );
-		if ( strlen( $digits ) < 9 ) {
-			return '';
-		}
-		// Through the canonical form: a landline is 8 digits, so its last 9 depend on how it was typed.
-		return substr( ltrim( self::canonical_phone( $s ), '+' ), -9 );
+		// A landline is 8 digits without its zero, so through the canonical form: its last 9 depend on how it was typed.
+		$typed  = preg_replace( '/\D+/', '', (string) $s );
+		$digits = ltrim( self::canonical_phone( $s ), '+' );
+		return strlen( $typed ) < 8 || strlen( $digits ) < 9 ? '' : substr( $digits, -9 );
 	}
 
 	/**
@@ -114,6 +112,7 @@ class Riskybuyer_Blacklist {
 	 *   - leading national trunk 0  → "+" + country code (0888… → +359888…)
 	 *   - 10+ digits, no prefix     → assumed to already include a country code
 	 *   - shorter bare number       → "+" + country code prepended
+	 *   - trunk 0 after the code    → dropped            (+359 (0)2… → +3592…)
 	 *
 	 * @param string $s Raw phone input.
 	 * @return string Canonical phone, or '' when empty.
@@ -127,18 +126,18 @@ class Riskybuyer_Blacklist {
 		$cc = self::default_country_code();
 
 		if ( '00' === substr( $digits, 0, 2 ) ) {
-			return '+' . substr( $digits, 2 );
+			$digits = substr( $digits, 2 );
+		} elseif ( '+' !== substr( $s, 0, 1 ) ) {
+			if ( '0' === substr( $digits, 0, 1 ) ) {
+				$digits = $cc . substr( $digits, 1 );
+			} elseif ( strlen( $digits ) <= 9 ) {
+				$digits = $cc . $digits;
+			}
 		}
-		if ( '+' === substr( $s, 0, 1 ) ) {
-			return '+' . $digits;
+		if ( '' !== $cc && 0 === strpos( $digits, $cc . '0' ) ) {
+			$digits = $cc . substr( $digits, strlen( $cc ) + 1 );
 		}
-		if ( '0' === substr( $digits, 0, 1 ) ) {
-			return '+' . $cc . substr( $digits, 1 );
-		}
-		if ( strlen( $digits ) > 9 ) {
-			return '+' . $digits;
-		}
-		return '+' . $cc . $digits;
+		return '+' . $digits;
 	}
 
 	/**
@@ -191,7 +190,7 @@ class Riskybuyer_Blacklist {
 
 		$phone_raw  = self::canonical_phone( isset( $data['phone'] ) ? $data['phone'] : '' );
 		$name_raw   = isset( $data['name'] ) ? trim( (string) $data['name'] ) : '';
-		$phone_norm = self::normalize_phone( $phone_raw );
+		$phone_norm = self::normalize_phone( isset( $data['phone'] ) ? $data['phone'] : '' );
 		$name_norm  = self::normalize_name( $name_raw );
 
 		if ( '' === $phone_norm && '' === $name_norm ) {
