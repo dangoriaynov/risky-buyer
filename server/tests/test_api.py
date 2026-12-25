@@ -129,6 +129,17 @@ def test_removing_an_entry_erases_the_person(api, how):
     assert b"Ivan" not in Path(api.main.DB_PATH).read_bytes()
 
 
+def test_a_removed_entry_does_not_come_back_with_a_later_push(api):
+    """A store restored from a backup, or a copy of it, still has the person in its own list."""
+    owner, also = api.key(), {"uuid": "still-listed", "name": "Petar Petrov"}
+    api.post("/v1/entries", json={"entries": [ENTRY]}, headers=owner)
+    api.delete("/v1/entries/" + ENTRY["uuid"], headers=owner)
+    r = api.post("/v1/entries", json={"entries": [ENTRY, also]}, headers=owner)
+    assert r.json() == {"ok": True, "upserted": 1}
+    assert [e["uuid"] for e in api.get("/v1/entries", headers=owner).json()["entries"]] == ["still-listed"]
+    assert_erased(next(e for e in stored(api) if e["uuid"] == ENTRY["uuid"]))
+
+
 def test_only_the_owner_erases_through_a_push(api):
     api.post("/v1/entries", json={"entries": [ENTRY]}, headers=api.key("write", "a.example"))
     r = api.post("/v1/entries", json={"entries": [dict(ENTRY, status="removed")]}, headers=api.key("write", "b.example"))

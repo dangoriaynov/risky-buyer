@@ -387,7 +387,8 @@ def upsert_entries(payload: EntriesIn, authorization: Optional[str] = Header(def
             }
             if not row["phone_norm"] and not row["name_norm"]:
                 continue
-            # Insert new; on uuid conflict, update ONLY if this key owns the row.
+            # Insert new; on uuid conflict, update ONLY if this key owns the row. A removed one stays removed:
+            # a store restored from a backup still lists the person.
             upserted += conn.execute(
                 f"""
                 INSERT INTO entries (uuid, phone_norm, phone_raw, name_norm, name_raw,
@@ -399,7 +400,7 @@ def upsert_entries(payload: EntriesIn, authorization: Optional[str] = Header(def
                     name_norm = excluded.name_norm, name_raw = excluded.name_raw,
                     reason = excluded.reason, note = excluded.note,
                     status = excluded.status, updated_at = excluded.updated_at, rev = {_NEXT_REV}
-                WHERE entries.source_site = :source_site
+                WHERE entries.source_site = :source_site AND entries.status <> 'removed'
                 """,
                 row,
             ).rowcount
