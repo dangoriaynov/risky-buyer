@@ -256,7 +256,10 @@ class Riskybuyer_Blacklist {
 		$allowed['updated_at'] = current_time( 'mysql' );
 
 		$this->idx = null;
-		return $this->provider->update( $uuid, $allowed );
+		if ( ! $this->provider->update( $uuid, $allowed ) ) {
+			return new WP_Error( 'riskybuyer_db', __( 'Database write error.', 'riskybuyer' ) );
+		}
+		return true;
 	}
 
 	/**
