@@ -365,6 +365,17 @@ def test_the_unit_matches_the_layout_of_the_host():
         assert line in unit.splitlines()
 
 
+def test_every_appeal_is_printed_whole(api, monkeypatch, capsys):
+    monkeypatch.setattr(api.main, "APPEALS_PER_IP", (1000, 3600))
+    monkeypatch.setattr(api.main, "APPEALS_TOTAL", (1000, 86400))
+    message = "x" * 1990 + " the end"
+    for _ in range(201):
+        api.post("/v1/appeal", json={"message": message})
+    api.manage.main(["appeals"])
+    printed = capsys.readouterr().out.splitlines()
+    assert len(printed) == 201 and all(line.endswith(message) for line in printed)
+
+
 def test_appeals_are_printed_without_control_characters(api, capsys):
     api.post("/v1/appeal", json={"name": "A\x1b[2JB", "message": "line\r\nnext"})
     api.manage.main(["appeals"])

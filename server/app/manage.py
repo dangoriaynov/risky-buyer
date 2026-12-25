@@ -64,8 +64,8 @@ def list_appeals() -> None:
     # Strangers wrote these: control characters would be obeyed by the terminal that prints them.
     clean = lambda v: "".join(c if c.isprintable() else "?" for c in (v or ""))
     with session() as conn:
-        for r in conn.execute("SELECT id, created_at, status, name, phone, message FROM appeals ORDER BY status = 'held', created_at DESC LIMIT 200"):
-            print("#%d [%s] %s | %s | %s | %s" % (r["id"], r["status"], r["created_at"], clean(r["name"]), clean(r["phone"]), clean(r["message"])[:120]))
+        for r in conn.execute("SELECT id, created_at, status, name, phone, message FROM appeals ORDER BY status = 'held', created_at DESC"):
+            print("#%d [%s] %s | %s | %s | %s" % (r["id"], r["status"], r["created_at"], clean(r["name"]), clean(r["phone"]), clean(r["message"])))
 
 
 def erase_appeals(ids=(), held: bool = False) -> int:
