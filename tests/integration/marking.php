@@ -28,6 +28,18 @@ it( 'a landline is one number with and without the country code and the leading 
 	}
 } );
 
+it( 'orders with a short village landline are found from one another', function () {
+	$orders = array();
+	foreach ( array( '05486 531', '+359 5486 531', '+359 (0)5486 531' ) as $phone ) {
+		$orders[] = order( $phone, 'A B' )->get_id();
+	}
+	order( '05486 532', 'A B' );
+	foreach ( $orders as $id ) {
+		$others = Riskybuyer_Orders::by_phone( Riskybuyer_Blacklist::normalize_phone( '05486531' ), $id, 12 );
+		same( array_values( array_diff( array_reverse( $orders ), array( $id ) ) ), $others, 'other orders' );
+	}
+} );
+
 it( 'a phone means the same when it is added, corrected and pasted in a list', function () {
 	$bl = Riskybuyer_Blacklist::instance();
 	flag( '2 812 3456', '' );
