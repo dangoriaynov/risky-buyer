@@ -342,10 +342,11 @@ class Riskybuyer_Remote_Sync {
 	}
 
 	/**
-	 * Tell the server which of this site's entries were removed here. What the server still
-	 * holds as active is repeated at every pull, so an unanswered request is not lost.
+	 * Tell the server which of this site's entries were removed here. All of them are repeated at
+	 * every pull: a request can stay unanswered, and a server restored from a backup forgets the
+	 * removal while other sites still hold the entry.
 	 *
-	 * @param string[] $uuids Just removed; empty = everything the server has not confirmed yet.
+	 * @param string[] $uuids Just removed; empty = everything ever removed here.
 	 */
 	public function push_removals( array $uuids = array() ) {
 		global $wpdb;
@@ -353,10 +354,9 @@ class Riskybuyer_Remote_Sync {
 			return;
 		}
 		if ( ! $uuids ) {
-			$t     = Riskybuyer_Local_Table_Provider::cache_table();
 			$local = Riskybuyer_Local_Table_Provider::table();
 			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
-			$uuids = $wpdb->get_col( $wpdb->prepare( "SELECT l.uuid FROM {$local} l JOIN {$t} c ON c.uuid = l.uuid AND c.status = 'active' WHERE l.status = 'removed' AND l.source_site = %s", Riskybuyer_Blacklist::instance()->provider()->source_site() ) );
+			$uuids = $wpdb->get_col( $wpdb->prepare( "SELECT uuid FROM {$local} WHERE status = 'removed' AND source_site = %s", Riskybuyer_Blacklist::instance()->provider()->source_site() ) );
 		}
 		$removals = array();
 		foreach ( $uuids as $uuid ) {

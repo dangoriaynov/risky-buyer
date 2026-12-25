@@ -148,17 +148,19 @@ def session():
 
 # What a removed entry holds instead of the person's data.
 ERASED = {"phone_norm": "", "phone_raw": "", "name_norm": "", "name_raw": "", "reason": "other", "note": ""}
+_HOLDS_DATA = " OR ".join(f"entries.{column} <> :{column}" for column in ERASED)
 # The number of a change. Taken inside the write itself, so numbers follow the order of commits; times do not.
 _NEXT_REV = "(SELECT COALESCE(MAX(rev), 0) + 1 FROM entries)"
 _ERASE_SQL = (f"""
     INSERT INTO entries (uuid, source_site, status, updated_at, rev) VALUES (:uuid, :domain, 'removed', :now, {_NEXT_REV})
     ON CONFLICT(uuid) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at, rev = {_NEXT_REV}, """
               + ", ".join(f"{column} = :{column}" for column in ERASED)
-              + " WHERE entries.source_site = :domain")
+              + f" WHERE entries.source_site = :domain AND (entries.status <> 'removed' OR {_HOLDS_DATA})")
 
 
 def erase_entry(conn: sqlite3.Connection, uuid: str, domain: str) -> int:
-    """Remove the owner's entry, keeping only its id. Returns the number of entries changed.
+    """Remove the owner's entry, keeping only its id. Returns the number of entries changed: stores repeat
+    their removals at every sync, and a repeated one is no change.
 
     An id the server does not know is kept as removed too: other stores can have the entry from before
     the server went back to a backup.
@@ -171,8 +173,7 @@ def erase_removed(conn: sqlite3.Connection) -> int:
 
     Their updated_at moves too, so stores that already copied the data receive the empty version.
     """
-    holds_data = " OR ".join(f"{column} <> :{column}" for column in ERASED)
-    found = conn.execute(f"SELECT uuid, source_site FROM entries WHERE status = 'removed' AND ({holds_data})", ERASED)
+    found = conn.execute(f"SELECT uuid, source_site FROM entries WHERE status = 'removed' AND ({_HOLDS_DATA})", ERASED)
     return sum(erase_entry(conn, row["uuid"], row["source_site"]) for row in found.fetchall())
 
 
@@ -226,6 +227,7 @@ def init_db() -> None:
         conn.execute("UPDATE entries SET rev = n FROM (SELECT uuid AS id, ROW_NUMBER() OVER (ORDER BY updated_at, rowid) AS n "
                      "FROM entries) WHERE uuid = id")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_entries_rev ON entries(rev)")
+    conn.execute("UPDATE OR IGNORE entries SET uuid = lower(uuid) WHERE uuid <> lower(uuid)")  # see entry_id()
     erase_removed(conn)
     conn.commit()
     conn.close()
@@ -237,7 +239,14 @@ def init_db() -> None:
 
 _NAME_RE = re.compile(r"[\W_]+", re.UNICODE)
 _VALID_REASONS = {"uncollected", "fake", "abusive", "other"}
-_UUID_RE = re.compile(r"[A-Za-z0-9-]{8,64}\Z")
+_UUID_RE = re.compile(r"[a-z0-9-]{8,64}\Z")
+
+
+def entry_id(s: str) -> str:
+    """In lower case, or '' when it is not an id. The databases of the stores do not tell cases apart, so two ids
+    that differ only in case would stand in each other's way there."""
+    s = s.strip().lower()
+    return s if _UUID_RE.match(s) else ""
 
 
 def norm_phone(s: Optional[str]) -> str:
@@ -378,8 +387,8 @@ def upsert_entries(payload: EntriesIn, authorization: Optional[str] = Header(def
     upserted = 0
     with session() as conn:
         for e in payload.entries:
-            uuid = (e.uuid or "").strip() or secrets.token_hex(16)
-            if not _UUID_RE.match(uuid):
+            uuid = entry_id((e.uuid or "").strip() or secrets.token_hex(16))
+            if not uuid:
                 continue
             if e.status == "removed":
                 upserted += erase_entry(conn, uuid, domain)
@@ -445,9 +454,9 @@ def submit_appeal(payload: AppealIn, request: Request):
 @app.delete("/v1/entries/{uuid}")
 def delete_entry(uuid: str, authorization: Optional[str] = Header(default=None)):
     key = require_write(authorization)
-    if _UUID_RE.match(uuid):
+    if entry_id(uuid):
         with session() as conn:
-            erase_entry(conn, uuid, key["site_domain"])
+            erase_entry(conn, entry_id(uuid), key["site_domain"])
     return {"ok": True}
 
 

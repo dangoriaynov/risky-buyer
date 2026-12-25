@@ -91,7 +91,7 @@ def test_a_database_of_an_earlier_version_is_brought_up_to_date(api):
             name_norm TEXT DEFAULT '', name_raw TEXT DEFAULT '', reason TEXT DEFAULT 'other', note TEXT DEFAULT '',
             source_site TEXT DEFAULT '', status TEXT DEFAULT 'active', updated_at TEXT);
         INSERT INTO entries (uuid, name_raw, status, updated_at) VALUES
-            ('entry-new', 'N', 'active', '2030-02-02 00:00:00'), ('entry-old', 'O', 'active', '2030-01-01 00:00:00'),
+            ('entry-NEW', 'N', 'active', '2030-02-02 00:00:00'), ('entry-old', 'O', 'active', '2030-01-01 00:00:00'),
             ('entry-gone', 'G', 'removed', '2029-01-01 00:00:00');""")
     conn.close()
     api.main.init_db()
@@ -261,6 +261,31 @@ def test_a_removal_of_what_a_restored_backup_does_not_know_still_reaches_the_sto
     assert (entry["uuid"], entry["status"], entry["source_site"], entry["name_raw"]) == ("entry-ann", "removed", "a.example", "")
     push(api, owner, "ann")
     assert [e["status"] for e in stored(api)] == ["removed"]
+
+
+def test_a_repeated_removal_is_not_a_change(api):
+    """Stores repeat all their removals at every sync; the others must not read them anew each time."""
+    owner = api.key()
+    push(api, owner, "ann")
+    gone = {"entries": [{"uuid": "entry-ann", "status": "removed"}]}
+    assert api.post("/v1/entries", json=gone, headers=owner).json()["upserted"] == 1
+    before = stored(api)
+    assert api.post("/v1/entries", json=gone, headers=owner).json()["upserted"] == 0
+    api.delete("/v1/entries/entry-ann", headers=owner)
+    assert stored(api) == before
+
+
+def test_an_id_in_other_letters_is_the_same_id(api):
+    """The stores' databases do not tell cases apart: a second row would push the first one out of their copy."""
+    owner, other = api.key("write", "a.example"), api.key("write", "b.example")
+    push(api, owner, "ann", "bob")
+    for status in ("removed", "active"):
+        entry = dict(ENTRY, uuid="ENTRY-Ann", status=status)
+        assert api.post("/v1/entries", json={"entries": [entry]}, headers=other).json()["upserted"] == 0
+    assert [(e["uuid"], e["status"]) for e in stored(api)] == [("entry-ann", "active"), ("entry-bob", "active")]
+    api.post("/v1/entries", json={"entries": [{"uuid": "ENTRY-ANN", "status": "removed"}]}, headers=owner)
+    api.delete("/v1/entries/Entry-BOB", headers=owner)
+    assert [(e["uuid"], e["status"]) for e in stored(api)] == [("entry-ann", "removed"), ("entry-bob", "removed")]
 
 
 def test_an_odd_cursor_is_refused(api):

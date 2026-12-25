@@ -273,8 +273,12 @@ class Riskybuyer_Blacklist {
 		$this->idx = null;
 		$sync      = Riskybuyer_Remote_Sync::instance();
 		$own       = $this->provider->source_site();
+		$local     = $this->provider->get( $uuid );
 
-		if ( $this->provider->get( $uuid ) ) {
+		if ( $local && 'removed' === $local['status'] && $local['source_site'] !== $own ) {
+			return 'hidden'; // asked again, from a page opened before
+		}
+		if ( $local ) {
 			if ( ! $this->provider->delete( $uuid ) ) {
 				return new WP_Error( 'riskybuyer_db', __( 'Database write error.', 'riskybuyer' ) );
 			}

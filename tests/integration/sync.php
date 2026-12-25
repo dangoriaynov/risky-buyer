@@ -191,10 +191,12 @@ it( 'a person this shop removed is removed from the shared list, even if the ser
 	serve( 200, array( 'entries' => array(), 'cursor' => 1 ) );
 	pull();
 	same( array( $own['uuid'] ), asked_to_remove(), 'asked again' );
-	Shop_Tests::$sent = array();
 	serve( 200, array( 'entries' => array( shared( array( 'uuid' => $own['uuid'], 'status' => 'removed' ) ) ), 'cursor' => 2 ) );
 	pull();
-	same( array(), asked_to_remove(), 'after the server confirmed' );
+	Shop_Tests::$sent = array();
+	serve( 200, array( 'entries' => array(), 'cursor' => 0 ) );
+	pull();
+	same( array( $own['uuid'] ), asked_to_remove(), 'asked again: the server can have gone back to a backup and forgotten' );
 } );
 
 it( "another shop's entry can be switched off here without touching the shared list", function () {
@@ -210,6 +212,7 @@ it( "another shop's entry can be switched off here without touching the shared l
 	same( array(), marked(), 'marked after' );
 	pull();
 	same( array(), marked(), 'marked after the next pull' );
+	same( 'hidden', ajax( 'unmark', array( 'uuid' => shared()['uuid'] ) )['data']['result'], 'answer to a click in a page opened before' );
 	same( array(), asked_to_remove(), 'asked to remove' );
 	$kept = Riskybuyer_Blacklist::instance()->provider()->get( shared()['uuid'] );
 	same( array( '', '' ), array( $kept['phone_raw'], $kept['name_raw'] ), 'what is kept about the person' );
