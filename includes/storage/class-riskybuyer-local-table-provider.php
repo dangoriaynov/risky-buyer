@@ -58,6 +58,8 @@ class Riskybuyer_Local_Table_Provider implements Riskybuyer_Storage_Provider {
 		);
 		self::create_table( self::cache_table() );
 		self::erase_removed();
+		self::renormalize_phones( self::table() );
+		self::renormalize_phones( self::cache_table() );
 
 		update_option( 'riskybuyer_db_version', RISKYBUYER_DB_VERSION );
 	}
@@ -66,6 +68,19 @@ class Riskybuyer_Local_Table_Provider implements Riskybuyer_Storage_Provider {
 	protected static function erase_removed() {
 		global $wpdb;
 		$wpdb->update( self::table(), self::ERASED, array( 'status' => 'removed' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/** Bring the match keys saved by earlier versions in line with the present rules, or orders would no longer find them. */
+	protected static function renormalize_phones( $table ) {
+		global $wpdb;
+		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
+		foreach ( $wpdb->get_results( "SELECT id, phone_raw, phone_norm FROM {$table} WHERE phone_raw <> ''" ) as $row ) {
+			$norm = Riskybuyer_Blacklist::normalize_phone( $row->phone_raw );
+			if ( $norm !== $row->phone_norm ) {
+				$wpdb->update( $table, array( 'phone_norm' => $norm ), array( 'id' => $row->id ) );
+			}
+		}
+		// phpcs:enable
 	}
 
 	/**

@@ -118,9 +118,9 @@
   <h2 style="font-family:var(--disp);font-weight:600;font-size:clamp(26px,4vw,38px);letter-spacing:-.02em;margin:0 0 10px" data-i18n="ap_title"></h2>
   <p class="lead" style="animation:none;opacity:1;margin:0 0 18px" data-i18n="ap_intro"></p>
   <form class="appeal" id="ap-form">
-    <input type="text" id="ap-name" data-ph="ap_name">
-    <input type="text" id="ap-phone" data-ph="ap_phone">
-    <textarea id="ap-msg" data-ph="ap_msg"></textarea>
+    <input type="text" id="ap-name" maxlength="191" data-ph="ap_name">
+    <input type="text" id="ap-phone" maxlength="64" data-ph="ap_phone">
+    <textarea id="ap-msg" maxlength="2000" data-ph="ap_msg"></textarea>
     <input type="text" id="ap-website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
     <button type="submit" class="btn primary" data-i18n="ap_send"></button>
     <span id="ap-status"></span>

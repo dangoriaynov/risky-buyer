@@ -146,23 +146,26 @@ class Riskybuyer_Orders {
 	public static function by_phone( $phone_norm, $except, $limit ) {
 		global $wpdb;
 		$phone = self::bare_phone( self::hpos() ? 'a.phone' : 'p.meta_value' );
-		// A landline typed with 0 has no digit of the country code to end the LIKE with.
-		$local = '0' . substr( $phone_norm, 1 );
-		$local = Riskybuyer_Blacklist::normalize_phone( $local ) === $phone_norm ? $local : $phone_norm;
+		// The key of a landline begins with the last digit of the country code. Typed without the code, or with a 0
+		// after it, the number does not end with the key.
+		$short  = substr( $phone_norm, 1 );
+		$cc     = Riskybuyer_Blacklist::default_country_code();
+		$others = Riskybuyer_Blacklist::normalize_phone( $short ) === $phone_norm ? array( $short, "0$short", "{$cc}0$short", "00{$cc}0$short" ) : array( $phone_norm );
+		$in     = implode( ',', array_fill( 0, count( $others ), '%s' ) );
 
 		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
 		if ( self::hpos() ) {
 			$sql = "SELECT o.id FROM {$wpdb->prefix}wc_orders o
 				INNER JOIN {$wpdb->prefix}wc_order_addresses a ON a.order_id = o.id AND a.address_type = 'billing'
 				WHERE o.type = 'shop_order' AND o.status NOT IN (" . self::NOT_ORDERS . ")
-				AND o.id <> %d AND ( {$phone} LIKE %s OR {$phone} = %s ) ORDER BY o.id DESC LIMIT %d";
+				AND o.id <> %d AND ( {$phone} LIKE %s OR {$phone} IN ({$in}) ) ORDER BY o.id DESC LIMIT %d";
 		} else {
 			$sql = "SELECT o.ID FROM {$wpdb->posts} o
 				INNER JOIN {$wpdb->postmeta} p ON p.post_id = o.ID AND p.meta_key = '_billing_phone'
 				WHERE o.post_type = 'shop_order' AND o.post_status NOT IN (" . self::NOT_ORDERS . ")
-				AND o.ID <> %d AND ( {$phone} LIKE %s OR {$phone} = %s ) ORDER BY o.ID DESC LIMIT %d";
+				AND o.ID <> %d AND ( {$phone} LIKE %s OR {$phone} IN ({$in}) ) ORDER BY o.ID DESC LIMIT %d";
 		}
-		return array_map( 'absint', $wpdb->get_col( $wpdb->prepare( $sql, $except, '%' . $wpdb->esc_like( $phone_norm ), $local, $limit ) ) );
+		return array_map( 'absint', $wpdb->get_col( $wpdb->prepare( $sql, array_merge( array( $except, '%' . $wpdb->esc_like( $phone_norm ) ), $others, array( $limit ) ) ) ) );
 		// phpcs:enable
 	}
 

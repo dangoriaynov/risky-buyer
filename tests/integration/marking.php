@@ -12,19 +12,33 @@ it( 'an order is marked by phone however it is written, or by name', function ()
 	same( array( $by_phone => 'fake', $by_name => 'uncollected' ), $marked, 'marked orders' );
 } );
 
-it( 'a landline is one number with and without the country code', function () {
+it( 'a landline is one number with and without the country code and the leading zero', function () {
 	flag( '+359 2 812 3456', '', 'fake' );
-	$local = order( '02 812 3456', 'A B' );
-	$full  = order( '+35928123456', 'C D' );
-	$ids   = array_keys( marked() );
+	order( '0888 123456', 'A B' );
+	$orders = array();
+	foreach ( array( '02 812 3456', '+35928123456', '+359 (0)2 812 3456', '00359 02 812-34-56', '2 812 3456' ) as $phone ) {
+		$orders[ $phone ] = order( $phone, 'A B' )->get_id();
+	}
+	$ids = array_keys( marked() );
 	sort( $ids );
-	same( array( $local->get_id(), $full->get_id() ), $ids, 'marked orders' );
+	same( array_values( $orders ), $ids, 'marked orders' );
+	foreach ( $orders as $phone => $id ) {
+		$others = Riskybuyer_Orders::by_phone( Riskybuyer_Blacklist::normalize_phone( $phone ), $id, 12 );
+		same( array_values( array_diff( array_reverse( $orders ), array( $id ) ) ), $others, "other orders of $phone" );
+	}
+} );
 
-	$others = function ( $order ) {
-		return Riskybuyer_Orders::by_phone( Riskybuyer_Blacklist::normalize_phone( $order->get_billing_phone() ), $order->get_id(), 12 );
-	};
-	same( array( $full->get_id() ), $others( $local ), 'other orders of the one with 0' );
-	same( array( $local->get_id() ), $others( $full ), 'other orders of the one with +359' );
+it( 'a phone means the same when it is added, corrected and pasted in a list', function () {
+	$bl = Riskybuyer_Blacklist::instance();
+	flag( '2 812 3456', '' );
+	$corrected = flag( '0888123456', '' );
+	same( true, $bl->update_entry( $corrected['uuid'], array( 'phone' => '2 812 9999' ) ), 'corrected' );
+	forget_index();
+	same( array( 'added' => 1, 'skipped' => 2, 'invalid' => 1 ), $bl->bulk_add( "28123456\n28129999\n28120000\n1234567", 'fake', '' ), 'pasted' );
+	same( true, is_wp_error( flag( '1234567', '' ) ), 'too short to be a phone' );
+	$phones = wp_list_pluck( $bl->all(), 'phone_norm' );
+	sort( $phones );
+	same( array( '928120000', '928123456', '928129999' ), $phones, 'match keys' );
 } );
 
 it( 'the phone says more than the name', function () {
