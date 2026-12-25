@@ -10,6 +10,8 @@ Lightweight **FastAPI** app with **SQLite**, served behind the homelab
 - Removal erases: a removed entry keeps only its id, source site, status and time, so that stores stop
   matching it. A later push of the same id does not bring it back. Entries removed earlier, or by hand in
   the database, are erased when the service starts.
+- After the database goes back to a backup, stores read the list anew (a cursor this key was never given
+  starts over) and repeat their own removals. Removals made by hand since that backup are repeated by hand.
 - Limits: 500 entries and 1 MB per push; the appeal form is rate-limited per visitor. Past 200 appeals a
   day from everyone together the rest is stored as `held`, listed after the new ones.
   An answered appeal is erased by hand, see below.
