@@ -146,12 +146,19 @@ class Riskybuyer_Orders {
 	public static function by_phone( $phone_norm, $except, $limit ) {
 		global $wpdb;
 		$phone = self::bare_phone( self::hpos() ? 'a.phone' : 'p.meta_value' );
-		// The key of a landline begins with the last digit of the country code. Typed without the code, or with a 0
-		// after it, the number does not end with the key.
-		$short  = substr( $phone_norm, 1 );
+		// The key of a landline (7 or 8 digits) begins with the last digits of the country code. Typed without the code,
+		// or with a 0 after it, the number does not end with the key.
 		$cc     = Riskybuyer_Blacklist::default_country_code();
-		$others = Riskybuyer_Blacklist::normalize_phone( $short ) === $phone_norm ? array( $short, "0$short", "{$cc}0$short", "00{$cc}0$short" ) : array( $phone_norm );
-		$in     = implode( ',', array_fill( 0, count( $others ), '%s' ) );
+		$others = array( $phone_norm );
+		for ( $n = 1; $n <= 2; $n++ ) {
+			$short = substr( $phone_norm, $n );
+			foreach ( array( $short, "0$short", "{$cc}0$short", "00{$cc}0$short" ) as $typed ) {
+				if ( Riskybuyer_Blacklist::normalize_phone( $typed ) === $phone_norm ) {
+					$others[] = $typed;
+				}
+			}
+		}
+		$in = implode( ',', array_fill( 0, count( $others ), '%s' ) );
 
 		// phpcs:disable PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders
 		if ( self::hpos() ) {
