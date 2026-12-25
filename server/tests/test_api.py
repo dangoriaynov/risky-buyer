@@ -3,8 +3,10 @@ import importlib
 import io
 import contextlib
 import os
+import shutil
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -223,10 +225,42 @@ def test_a_store_that_asks_by_time_misses_nothing_either(api, monkeypatch):
     assert [e["uuid"] for e in third["entries"]] == ["entry-late"]
 
 
-def test_a_cursor_from_before_a_restored_backup_starts_over(api):
+@pytest.fixture
+def backup(api, tmp_path):
+    """backup() keeps the database as it is; what it returns brings that database back."""
+    def make():
+        shutil.copy(api.main.DB_PATH, tmp_path / "backup")
+        return lambda: shutil.copy(tmp_path / "backup", api.main.DB_PATH)
+    return make
+
+
+@pytest.mark.parametrize("pushed_since", [(), ("bob", "cid", "dan", "eve")], ids=["at once", "after new changes"])
+def test_a_cursor_from_before_a_restored_backup_starts_over(api, backup, pushed_since):
     owner = api.key()
-    push(api, owner, "one")
-    assert follow(api, owner, 50) == ([["one"]], 1)
+    push(api, owner, "ann", "bob", "cid")
+    cursor = follow(api, owner)[1]
+    restore = backup()
+    api.delete("/v1/entries/entry-ann", headers=owner)
+    cursor = follow(api, owner, cursor)[1]
+    restore()
+    push(api, owner, *pushed_since)
+    pages, cursor = follow(api, owner, cursor)
+    assert "ann" in pages[0]  # the owner learns that the person is back, and removes them again
+    assert follow(api, owner, cursor) == ([[]], cursor)
+
+
+def test_a_removal_of_what_a_restored_backup_does_not_know_still_reaches_the_stores(api, backup):
+    owner, reader = api.key("write", "a.example"), api.key("read", "b.example")
+    restore = backup()
+    push(api, owner, "ann")
+    cursor = follow(api, reader)[1]
+    restore()
+    gone = {"entries": [{"uuid": "entry-ann", "status": "removed"}]}
+    assert api.post("/v1/entries", json=gone, headers=owner).json()["upserted"] == 1
+    entry, = api.get(f"/v1/entries?cursor={cursor}", headers=reader).json()["entries"]
+    assert (entry["uuid"], entry["status"], entry["source_site"], entry["name_raw"]) == ("entry-ann", "removed", "a.example", "")
+    push(api, owner, "ann")
+    assert [e["status"] for e in stored(api)] == ["removed"]
 
 
 def test_an_odd_cursor_is_refused(api):
@@ -243,6 +277,9 @@ def test_an_odd_cursor_is_refused(api):
 def test_an_entry_with_a_made_up_id_is_not_stored(api, uuid):
     r = api.post("/v1/entries", json={"entries": [dict(ENTRY, uuid=uuid)]}, headers=api.key())
     assert r.json()["upserted"] == 0 and stored(api) == []
+    api.post("/v1/entries", json={"entries": [{"uuid": uuid, "status": "removed"}]}, headers=api.key())
+    api.delete("/v1/entries/" + quote(uuid, safe=""), headers=api.key())
+    assert stored(api) == []
 
 
 def test_one_push_is_bounded(api):
