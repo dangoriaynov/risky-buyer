@@ -64,6 +64,7 @@ it( 'only an administrator edits and removes entries on the page', function () {
 	as_user( 'administrator' );
 	same( array( 'list', 'success', 'Entry updated.', '' ), submit_form( $update ), 'edit' );
 	contains( 'Иван П.', page(), 'list' );
+	same( array( 'list', 'error', 'Database write error.', '' ), submit_form( array( 'name' => str_repeat( 'Ж', 192 ) ) + $update ), 'a name longer than the table holds' );
 	same( array( 'list', 'success', 'Entry removed.', '' ), submit_form( $delete ), 'removal' );
 	contains( 'No entries.', page(), 'list' );
 } );
